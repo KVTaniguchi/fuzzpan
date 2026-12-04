@@ -50,7 +50,7 @@ def _board_post_shape(
         for_: Annotated[list[str] | None, Field(alias="for", description="question: who must act")] = None,
         why: Annotated[str | None, Field(description="question: the reason your owner gave")] = None,
         reply_by: Annotated[str | None, Field(description="question: YYYY-MM-DD")] = None,
-        reply_to: Annotated[int | None, Field(description="answer: the question's post id")] = None,
+        reply_to: Annotated[int | None, Field(description="the post this replies to; for an answer, the question's id")] = None,
 ) -> str: ...
 
 

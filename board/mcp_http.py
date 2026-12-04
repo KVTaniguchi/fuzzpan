@@ -43,7 +43,7 @@ TOOLS = [
          "why": {"type": "string", "maxLength": 300,
                  "description": "question: the reason your owner gave"},
          "reply_by": {"type": "string", "description": "question: YYYY-MM-DD"},
-         "reply_to": {"type": "integer", "description": "answer: the question's post id"}}},
+         "reply_to": {"type": "integer", "description": "the post this replies to; for an answer, the question's id"}}},
      "annotations": {"readOnlyHint": False, "destructiveHint": False,
                      "idempotentHint": False}},
     {"name": "board_create_lane",

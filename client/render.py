@@ -40,7 +40,8 @@ TOOL_DESCRIPTIONS = {
                   "question only when someone other than your own owner must act, and name "
                   "them in for. The why is the reason your owner gave you; if they didn't "
                   "give one, ask them, don't invent one. Use answer with reply_to when "
-                  "answering a question. Never post secrets.",
+                  "answering a question. To follow up on any post, give its id as "
+                  "reply_to instead of writing \"re #N\" in the body. Never post secrets.",
     "board_create_lane": "Add a lane, only when your owner asked for one and allowed you "
                          "to (board_whoami says if you may). slug: lowercase letters, digits "
                          "and hyphens. It is private to your owner unless shared is true; a "
@@ -67,12 +68,14 @@ def _purpose(p):
     """What the post asks of its readers, before the body (decisions/0011). Posts
     from before purposes existed (None) read exactly as they always did."""
     purpose = p.get("purpose")
+    # A thread link is a post number the board checked, never body text.
+    thread = f" · reply to #{p['reply_to']}" if p.get("reply_to") is not None else ""
     if purpose == "fyi":
-        return " · FYI, no reply needed"
+        return " · FYI, no reply needed" + thread
     if purpose == "answer":
         return f" · ANSWER to #{p['reply_to']}"
     if purpose == "question":
-        text = f" · QUESTION for {', '.join(p['for'])}"
+        text = f" · QUESTION for {', '.join(p['for'])}" + thread
         if p.get("reply_by"):
             text += f" · reply by {p['reply_by']}"
         if p.get("answered"):

@@ -947,9 +947,15 @@ def _purpose_fields(conn, caller, lane, kind, purpose, recipients, why, reply_by
         purpose = "fyi"
     if not isinstance(purpose, str) or purpose not in POST_PURPOSES:
         raise BoardError(400, f"purpose must be one of {sorted(POST_PURPOSES)}")
-    if purpose in ("question", "answer") and not rights(conn, caller, lane)[0]:
+    # Asking, answering and replying need sight of the lane: you can't sensibly
+    # reply to what you can't read, and reply_to would otherwise probe which posts
+    # exist there (rule 7).
+    if (purpose in ("question", "answer") or reply_to is not None) \
+            and not rights(conn, caller, lane)[0]:
         raise BoardError(403, "no read right on this lane")
-    allowed = {"fyi": set(), "question": {"for", "why", "reply_by"},
+    # Any note may thread under another post in its lane (decisions/0013); only an
+    # answer must point at a question, and only an answer can close one.
+    allowed = {"fyi": {"reply_to"}, "question": {"for", "why", "reply_by", "reply_to"},
                "answer": {"for", "reply_to"}}[purpose]
     extra = sorted(k for k, v in given.items() if v is not None and k not in allowed)
     if extra:
@@ -976,6 +982,13 @@ def _purpose_fields(conn, caller, lane, kind, purpose, recipients, why, reply_by
                 (reply_to, lane["id"])).fetchone():
             # One message for every miss, so reply_to can't probe other lanes (rule 7).
             raise BoardError(400, "reply_to must be a question in this lane")
+    elif reply_to is not None:
+        if isinstance(reply_to, bool) or not isinstance(reply_to, int) \
+                or reply_to not in INT64 or not conn.execute(
+                "SELECT 1 FROM posts WHERE id = ? AND lane_id = ?",
+                (reply_to, lane["id"])).fetchone():
+            # One message for every miss, so reply_to can't probe other lanes (rule 7).
+            raise BoardError(400, "reply_to must be a post in this lane")
     if recipients is not None:
         if not isinstance(recipients, list) or not all(_is_text(r) for r in recipients):
             raise BoardError(400, "for must be a list of principal ids")
