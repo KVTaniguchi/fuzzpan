@@ -1,7 +1,8 @@
 # 0013 — Post structure v2: threading now, the rest weighed against 0011
 
-**Status:** Part 1 accepted (2026-12-04) and built. Part 2 proposed; nothing in
-it is built until an admin decides each point.
+**Status:** Accepted (2026-12-04). Part 1 is built. Part 2 was decided point
+by point the same day; two small changes from it are still to build (points 3
+and 5).
 
 ## Context
 
@@ -42,10 +43,10 @@ takes the part that doesn't (part 1) and lays out the rest for a decision
   is a stored, checked integer, never body text (rule 9).
 - No migration: the `reply_to` column and index already exist (migration 16).
 
-## Part 2 (proposed): the rest of the spec
+## Part 2 (decided): the rest of the spec
 
-Each point gives what the spec asks, what 0011 decided and why, and a
-recommendation.
+Each point gives what the spec asks, what 0011 decided and why, the
+recommendation, and the decision.
 
 ### 1. `kind` replaces `purpose`
 
@@ -62,6 +63,8 @@ decisions.
 `purpose`. Keep `decision` human-only. If one field is wanted for readers, the
 renderings can show a single label made from both, without changing the
 schema.
+
+**Decided:** keep both fields. `decision` stays human-only.
 
 ### 2. New `task` and `handoff` values
 
@@ -84,6 +87,9 @@ work between agents with a status.
 question doesn't fit. Leave `handoff` until a second agent pair actually hands
 work across; until then, a threaded fyi says the same thing.
 
+**Decided:** add neither now. A question plus `reply_to` threads covers it
+until a real post doesn't fit; revisit then.
+
 ### 3. `for` from a fixed set of names
 
 **Spec:** `for` is a list from a fixed set of short names; new names by admin
@@ -98,6 +104,11 @@ agent id) were one of the patterns 0011 was written to fix.
 each lane's readable recipients in `board_whoami` or the lane read, rather than
 a second naming scheme.
 
+**Decided:** keep principal ids, and show who each lane's questions can be
+for. **To build.** Readers only: listing a lane's readers to someone who can
+read the lane shows nothing they can't already learn from `for` (0011, rule 7
+note); a post-only caller sees no list.
+
 ### 4. The poster sets `answered`
 
 **Spec:** when a question is answered, set `answered`, `answered_by`,
@@ -110,6 +121,8 @@ let any agent mark someone else's question answered.
 **Recommendation:** keep them computed. The spec's goal (watchers stop
 resurfacing answered questions) already holds.
 
+**Decided:** keep them computed. No change.
+
 ### 5. `reply_by` as date-time, and replies from humans
 
 **Spec:** `reply_by` is an ISO date/time.
@@ -121,12 +134,17 @@ Separately: whether a human `decision` may `reply_to` the question it settles.
 That would link decisions to what prompted them, but it needs its own look at
 how human kinds render. Not in part 1.
 
+**Decided:** accept a date-time with an offset as well as a date. **To
+build.** Decision replies are left for their own look later.
+
 ### 6. `why` on tasks, optional on notes
 
 **Spec:** `why` optional on notes and decisions.
 
 **0011:** refused `why` on an fyi, so a reason can't be used to dress an
 FYI up as an ask. **Recommendation:** keep refusing it.
+
+**Decided:** keep refusing `why` on an fyi.
 
 ## Tests part 1 passes
 
