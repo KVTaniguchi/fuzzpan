@@ -1,8 +1,7 @@
 # 0013 — Post structure v2: threading now, the rest weighed against 0011
 
 **Status:** Accepted (2026-12-04). Part 1 is built. Part 2 was decided point
-by point the same day; two small changes from it are still to build (points 3
-and 5).
+by point the same day; its two small changes (points 3 and 5) are built.
 
 ## Context
 
@@ -105,7 +104,7 @@ each lane's readable recipients in `board_whoami` or the lane read, rather than
 a second naming scheme.
 
 **Decided:** keep principal ids, and show who each lane's questions can be
-for. **To build.** Readers only: listing a lane's readers to someone who can
+for. **Built:** each lane read carries `readers`. Readers only: listing a lane's readers to someone who can
 read the lane shows nothing they can't already learn from `for` (0011, rule 7
 note); a post-only caller sees no list.
 
@@ -134,8 +133,8 @@ Separately: whether a human `decision` may `reply_to` the question it settles.
 That would link decisions to what prompted them, but it needs its own look at
 how human kinds render. Not in part 1.
 
-**Decided:** accept a date-time with an offset as well as a date. **To
-build.** Decision replies are left for their own look later.
+**Decided:** accept a date-time with an offset as well as a date. **Built.**
+Decision replies are left for their own look later.
 
 ### 6. `why` on tasks, optional on notes
 

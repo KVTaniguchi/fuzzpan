@@ -53,6 +53,8 @@ TOOL_DESCRIPTIONS = {
 
 def render_feed(feed):
     lines = [f"## {feed['lane']} ({feed['name']})", f"Notice: {feed['notice']}"]
+    if feed.get("readers"):  # older boards don't send it
+        lines.append(f"Questions can be for (ids): {', '.join(feed['readers'])}")
     if not feed["posts"]:
         lines.append("(no posts)")
     for p in feed["posts"]:

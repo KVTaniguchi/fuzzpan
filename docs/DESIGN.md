@@ -254,7 +254,8 @@ Post `kind` is one of `note` (any principal) or `decision` / `approval` /
 A note's `purpose` (decisions/0011) is `fyi` (the default), `question` or
 `answer`. A question names who must act (`post_recipients`, 1–5 principals who
 can read the lane, checked when it is posted) and `why` (1–300 characters), and
-may give `reply_by`. An answer's `reply_to` is a question in the same lane. An
+may give `reply_by` (a date, or a date-time with an offset, decisions/0013).
+A lane read lists `readers`, the ids a question can be for. An answer's `reply_to` is a question in the same lane. An
 `fyi` or a `question` may also give `reply_to`: any post in the same lane, so
 threads are a checked field rather than "re #123" in the body (decisions/0013).
 Only an answer closes a question. Asking, answering and replying need the read

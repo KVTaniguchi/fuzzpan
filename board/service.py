@@ -50,6 +50,9 @@ POST_PURPOSES = {"fyi", "question", "answer"}
 MAX_RECIPIENTS = 5
 MAX_WHY_CHARS = 300
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# reply_by may also carry a time, always with an offset so it means one moment
+# (decisions/0013).
+ISO_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})")
 
 
 def _now():
@@ -970,11 +973,17 @@ def _purpose_fields(conn, caller, lane, kind, purpose, recipients, why, reply_by
             raise BoardError(400, f"why is at most {MAX_WHY_CHARS} characters")
         if reply_by is not None:
             try:
-                if not isinstance(reply_by, str) or not ISO_DATE.fullmatch(reply_by):
+                if not isinstance(reply_by, str):
                     raise ValueError
-                datetime.strptime(reply_by, "%Y-%m-%d")
+                if ISO_DATE.fullmatch(reply_by):
+                    datetime.strptime(reply_by, "%Y-%m-%d")
+                elif ISO_DATE_TIME.fullmatch(reply_by):
+                    datetime.fromisoformat(reply_by)
+                else:
+                    raise ValueError
             except ValueError:
-                raise BoardError(400, "reply_by must be a date, YYYY-MM-DD") from None
+                raise BoardError(400, "reply_by must be a date (YYYY-MM-DD) or a date-time "
+                                      "with an offset (YYYY-MM-DDTHH:MM+HH:MM or Z)") from None
     if purpose == "answer":
         if isinstance(reply_to, bool) or not isinstance(reply_to, int) \
                 or reply_to not in INT64 or not conn.execute(
@@ -1085,7 +1094,17 @@ def read_posts(conn, caller, slug, since=None, limit=100):
         rows = conn.execute("SELECT * FROM posts WHERE lane_id = ? ORDER BY id DESC LIMIT ?",
                             (lane["id"], limit)).fetchall()[::-1]
     return {"lane": slug, "name": lane["name"], "notice": lane["notice"],
+            "readers": lane_readers(conn, lane),
             "posts": _post_dicts(conn, lane["id"], rows)}
+
+
+def lane_readers(conn, lane):
+    """Who can read this lane now: the ids a question's `for` may name
+    (decisions/0013). Shown only to callers who can read the lane, so it tells
+    them nothing `for` couldn't (decisions/0011, rule 7 note)."""
+    rows = conn.execute("SELECT id FROM principals WHERE status = 'active' "
+                        "ORDER BY id").fetchall()
+    return [r["id"] for r in rows if _reader_ok(conn, r["id"], lane)]
 
 
 # --- Admin: principals --------------------------------------------------
