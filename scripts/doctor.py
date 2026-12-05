@@ -72,8 +72,9 @@ def fetch(url):
 
 
 class Context:
-    def __init__(self, directory, run_fn=None, fetch_fn=None):
+    def __init__(self, directory, run_fn=None, fetch_fn=None, etc=None):
         self.dir = Path(directory)
+        self.etc = Path(etc or "/etc")
         self.run = run_fn or run
         self.fetch = fetch_fn or fetch
         self.env = read_env(self.dir / ".env")
@@ -254,6 +255,33 @@ def check_disk(ctx):
     return Result(OK, "disk", f"{gib:.1f} GiB free")
 
 
+PRUNE = "admin_cli prune"
+
+
+def _runs_prune(text):
+    return any(PRUNE in line for line in text.splitlines()
+               if line.strip() and not line.lstrip().startswith("#"))
+
+
+def check_prune(ctx):
+    """Retention only works if something runs the prune daily (decisions/0014)."""
+    places = [ctx.etc / "crontab", *sorted((ctx.etc / "cron.d").glob("*"))]
+    for place in places:
+        try:
+            if _runs_prune(place.read_text(errors="replace")):
+                return Result(OK, "prune", f"old posts are pruned daily ({place})")
+        except OSError:
+            continue
+    rc, out = ctx.run(["crontab", "-l"])
+    if rc == 0 and _runs_prune(out):
+        return Result(OK, "prune", "old posts are pruned daily (root's crontab)")
+    return Result(WARN, "prune", "nothing runs the daily prune, so lane retention does nothing",
+                  "Run sudo fuzzpan-update (it schedules it), or add to "
+                  "/etc/cron.d/fuzzpan-prune: 17 4 * * * root cd " + str(ctx.dir) +
+                  " && docker compose exec -T board python -m board.admin_cli prune "
+                  "2>&1 | logger -t fuzzpan-prune")
+
+
 def check_backups(ctx):
     return Result(INFO, "backups", "this check cannot see backups kept on another computer",
                   "Copy the board's database to your own computer regularly with "
@@ -262,7 +290,7 @@ def check_backups(ctx):
 
 
 CHECKS = [check_address, check_reachable, check_containers, check_board_port, check_cookies,
-          check_firewall, check_ssh, check_updates, check_disk, check_backups]
+          check_firewall, check_ssh, check_updates, check_disk, check_prune, check_backups]
 
 
 def run_checks(ctx):

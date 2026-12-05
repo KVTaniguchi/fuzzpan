@@ -113,13 +113,83 @@ def test_provision_refuses_bad_retention(tmp_path, bad):
         provision_family(tmp_path / "b.db", [("alice", "Alice")], [lane])
 
 
-def test_prune_deletes_an_old_question_with_its_recipients(db):
-    add_post(db, "alice-money", DAYS + 1)
+# --- Open questions and threads survive a prune (decisions/0014) -----------
+
+def add_note(db, lane, days_old, author="alice", purpose=None, reply_to=None, for_=()):
+    when = (datetime.now(timezone.utc) - timedelta(days=days_old)).isoformat(timespec="seconds")
     conn = sqlite3.connect(db)
-    conn.execute("UPDATE posts SET purpose = 'question', why = 'w'")
-    conn.execute("INSERT INTO post_recipients SELECT id, 'bob' FROM posts")
+    post_id = conn.execute(
+        "INSERT INTO posts (lane_id, author_id, kind, body, received_at, purpose, why, reply_to) "
+        "SELECT id, ?, 'note', 'b', ?, ?, ?, ? FROM lanes WHERE slug = ?",
+        (author, when, purpose, "w" if purpose == "question" else None, reply_to, lane)).lastrowid
+    conn.executemany("INSERT INTO post_recipients (post_id, principal_id) VALUES (?, ?)",
+                     [(post_id, r) for r in for_])
     conn.commit()
     conn.close()
+    return post_id
+
+
+def ids(db, lane):
+    return {r[0] for r in q(db, "SELECT p.id FROM posts p JOIN lanes l ON l.id = p.lane_id "
+                                "WHERE l.slug = ?", lane)}
+
+
+OLD = DAYS + 10
+
+
+def test_an_open_question_is_kept_however_old(db):
+    open_q = add_note(db, "household-money", OLD, purpose="question", for_=["bob"])
     admin_cli.main(["prune"])
-    assert count(db, "alice-money") == 0
-    assert q(db, "SELECT count(*) FROM post_recipients")[0][0] == 0
+    assert ids(db, "household-money") == {open_q}
+    assert q(db, "SELECT count(*) FROM post_recipients WHERE post_id = ?", open_q) == [(1,)]
+
+
+def test_a_question_answered_by_someone_else_is_still_open(db):
+    """Only an answer from someone it was for closes a question (decisions/0011)."""
+    open_q = add_note(db, "household-money", OLD, purpose="question", for_=["bob"])
+    add_note(db, "household-money", OLD, author="alice", purpose="answer", reply_to=open_q)
+    admin_cli.main(["prune"])
+    assert open_q in ids(db, "household-money")
+
+
+def test_an_answered_question_ages_out_with_its_answer(db):
+    done = add_note(db, "household-money", OLD, purpose="question", for_=["bob"])
+    add_note(db, "household-money", OLD, author="bob", purpose="answer", reply_to=done)
+    admin_cli.main(["prune"])
+    assert ids(db, "household-money") == set()
+    assert q(db, "SELECT count(*) FROM post_recipients") == [(0,)]
+
+
+def test_an_old_post_with_a_recent_reply_is_kept_with_its_whole_chain(db):
+    root = add_note(db, "household-money", OLD + 5, purpose="fyi")
+    middle = add_note(db, "household-money", OLD, purpose="fyi", reply_to=root)
+    recent = add_note(db, "household-money", 3, purpose="fyi", reply_to=middle)
+    other_old = add_note(db, "household-money", OLD, purpose="fyi")
+    admin_cli.main(["prune"])
+    assert ids(db, "household-money") == {root, middle, recent}
+    assert other_old not in ids(db, "household-money")
+
+
+def test_a_reply_to_an_open_question_may_go_but_the_question_stays(db):
+    open_q = add_note(db, "household-money", OLD, purpose="question", for_=["bob"])
+    add_note(db, "household-money", OLD, purpose="fyi", reply_to=open_q)
+    admin_cli.main(["prune"])
+    assert ids(db, "household-money") == {open_q}
+
+
+def test_a_wholly_old_thread_goes_in_one_run(db, capsys):
+    root = add_note(db, "household-money", OLD + 2, purpose="fyi")
+    reply = add_note(db, "household-money", OLD + 1, purpose="fyi", reply_to=root)
+    add_note(db, "household-money", OLD, purpose="fyi", reply_to=reply)
+    admin_cli.main(["prune"])
+    assert ids(db, "household-money") == set()
+    assert "household-money: 3" in capsys.readouterr().out
+
+
+def test_a_kept_question_keeps_the_answer_that_closed_it(db):
+    """Otherwise pruning the answer would make an answered question look open again."""
+    done = add_note(db, "household-money", OLD + 1, purpose="question", for_=["bob"])
+    answer = add_note(db, "household-money", OLD, author="bob", purpose="answer", reply_to=done)
+    followup = add_note(db, "household-money", 2, purpose="fyi", reply_to=done)
+    admin_cli.main(["prune"])
+    assert ids(db, "household-money") == {done, answer, followup}
