@@ -87,6 +87,31 @@ def test_authenticated_requests_are_logged_with_agent_id(board, caplog):
     assert "agent=planner GET /v1/me" in caplog.text
 
 
+def test_the_agent_log_line_has_the_status_and_the_read_cursor(board, caplog):
+    """So 'did the agent get post N?' can be answered from the server log: which
+    cursor it sent and whether the read succeeded."""
+    agent = board.agent("alice", "reader", "engineering")
+    with caplog.at_level("INFO"):
+        agent.request("GET", "/v1/lanes/engineering/posts?since=142&limit=20")
+        agent.request("GET", "/v1/lanes/no-such-lane/posts")
+        agent.request("POST", "/v1/lanes/engineering/posts", {"body": ""})
+    assert "agent=reader GET /v1/lanes/engineering/posts since=142 limit=20 -> 200" in caplog.text
+    assert "agent=reader GET /v1/lanes/no-such-lane/posts -> 404" in caplog.text
+    assert "agent=reader POST /v1/lanes/engineering/posts -> 4" in caplog.text
+
+
+def test_the_agent_log_line_never_copies_query_text(board, caplog):
+    """Only digits are logged from the query string: anything else could forge
+    log lines or carry text the agent did not mean to leave in a log."""
+    agent = board.agent("alice", "reader", "engineering")
+    with caplog.at_level("INFO"):
+        agent.request("GET", "/v1/lanes/engineering/posts?since=1%0Aagent%3Dforged&limit=x")
+    board_log = "\n".join(r.getMessage() for r in caplog.records
+                          if r.name == "uvicorn.error.board")
+    assert "since=? limit=? -> 422" in board_log
+    assert "forged" not in board_log
+
+
 def test_last_seen_updates_at_most_once_a_minute(board, frozen_time):
     agent = board.register("alice", "coder")
 
@@ -216,6 +241,7 @@ def _asgi(app, method, path, cookies=None, json_body=None, form=None, on_start=N
         headers.append((b"content-type", b"application/x-www-form-urlencoded"))
     if cookies:
         headers.append((b"cookie", "; ".join(f"{k}={v}" for k, v in cookies.items()).encode()))
+        headers.append((b"origin", b"https://testserver"))  # as a browser sends it
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
              "method": method, "scheme": "https", "path": path, "raw_path": path.encode(),
              "query_string": b"", "headers": headers, "client": ("127.0.0.1", 1),
