@@ -190,12 +190,6 @@ def test_answer_needs_reply_to_a_question_in_this_lane(board, family):
     assert answer(a1, "1").status_code == 400
 
 
-def test_fyi_and_question_refuse_reply_to(family):
-    a1, _ = family
-    assert a1.post("household", "b", reply_to=1).status_code == 400
-    assert ask(a1, for_=["bob"], why="w", reply_to=1).status_code == 400
-
-
 def test_answer_from_recipient_closes_question(board, family):
     a1, b1 = family
     q = question_id(b1, for_=["alice"], why="w")

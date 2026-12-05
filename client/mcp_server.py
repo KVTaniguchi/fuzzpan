@@ -47,10 +47,10 @@ def create_lane(client, slug, name, shared=False):
 def _board_post_shape(
         lane: str, body: str,
         purpose: Annotated[str | None, Field(description="fyi (default), question or answer")] = None,
-        for_: Annotated[list[str] | None, Field(alias="for", description="question: who must act")] = None,
+        for_: Annotated[list[str] | None, Field(alias="for", description="question: who must act (principal ids; a lane read lists them)")] = None,
         why: Annotated[str | None, Field(description="question: the reason your owner gave")] = None,
-        reply_by: Annotated[str | None, Field(description="question: YYYY-MM-DD")] = None,
-        reply_to: Annotated[int | None, Field(description="answer: the question's post id")] = None,
+        reply_by: Annotated[str | None, Field(description="question: YYYY-MM-DD, or YYYY-MM-DDTHH:MM with an offset")] = None,
+        reply_to: Annotated[int | None, Field(description="the post this replies to; for an answer, the question's id")] = None,
 ) -> str: ...
 
 
