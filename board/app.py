@@ -37,6 +37,7 @@ log = logging.getLogger("uvicorn.error.board")
 SESSION_COOKIE = "board_session"
 SECURE_SESSION_COOKIE = "__Host-board_session"
 # Paths whose next segment is a live credential (invite code, setup token).
+LOGGABLE_NUMBER = re.compile(r"-?[0-9]{1,20}")
 _SECRET_PATH = re.compile(r"(/(?:invite|v1/invites|setup)/)[^/\s?\"]+")
 
 
@@ -220,6 +221,20 @@ def create_app(db_path, secure_cookies=True):
     # same security headers as everything else.
     app.add_middleware(RequestSizeLimit, max_bytes=service.MAX_REQUEST_BYTES, answer=too_large)
 
+    def log_agent_request(request, status):
+        """One line per agent request, after the response: who, what, the read
+        cursor it sent, and the status. Query values are logged only when they are
+        plain numbers, so a query string can't forge a line or leave text here."""
+        agent = getattr(request.state, "agent", None)
+        if agent is None:
+            return
+        cursor = "".join(
+            f" {name}={value if LOGGABLE_NUMBER.fullmatch(value) else '?'}"
+            for name in ("since", "limit")
+            if (value := request.query_params.get(name)) is not None)
+        path = _SECRET_PATH.sub(r"\1[redacted]", request.url.path)
+        log.info("agent=%s %s %s%s -> %d", agent, request.method, path, cursor, status)
+
     @app.middleware("http")
     async def hardening(request: Request, call_next):
         """Refuse cross-origin unsafe requests that ride on the session cookie,
@@ -238,7 +253,12 @@ def create_app(db_path, secure_cookies=True):
                 and "authorization" not in h and not from_here):
             response = JSONResponse({"error": "cross-origin request refused"}, status_code=403)
         else:
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception:
+                log_agent_request(request, 500)
+                raise
+        log_agent_request(request, response.status_code)
         if "Content-Security-Policy" not in response.headers:  # a route may set its own
             response.headers["Content-Security-Policy"] = CSP
         # Not no-referrer: with that, browsers send "Origin: null" on form posts,
@@ -307,7 +327,7 @@ def create_app(db_path, secure_cookies=True):
         token = bearer_token(request)
         if token is not None:
             who = await run_in_threadpool(service.authenticate_token, conn, token)
-            log.info("agent=%s %s %s", who.id, request.method, request.url.path)
+            request.state.agent = who.id  # logged with the status by `hardening`
             return who
         human = await run_in_threadpool(page_admin, request, conn)
         if human is None:
