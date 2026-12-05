@@ -296,6 +296,16 @@ if [ -f "$DIR/scripts/update.sh" ]; then
     say "Installed the fuzzpan-update command (sudo fuzzpan-update updates to the newest release)."
 fi
 
+# Retention only works if something prunes daily (decisions/0014). Written on
+# install and every upgrade, so older boards get it with their next update.
+mkdir -p "$ROOTFS/etc/cron.d"
+printf '%s\n' \
+    "# FuzzPan: delete posts older than their lane's retention (decisions/0014)." \
+    "17 4 * * * root cd $DIR && docker compose exec -T board python -m board.admin_cli prune 2>&1 | logger -t fuzzpan-prune" \
+    > "$ROOTFS/etc/cron.d/fuzzpan-prune"
+chmod 644 "$ROOTFS/etc/cron.d/fuzzpan-prune"
+say "Scheduled the daily prune of old posts (/etc/cron.d/fuzzpan-prune)."
+
 if [ "$UPGRADE" -eq 0 ]; then
     ( umask 077
       printf 'BOARD_DOMAIN=%s\nBOARD_PUBLIC_URL=https://%s\n' "$DOMAIN" "$DOMAIN" > "$DIR/.env" )

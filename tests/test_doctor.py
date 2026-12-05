@@ -22,8 +22,11 @@ GOOD_PS = [{"Service": "board", "State": "running", "Health": "healthy"},
 GOOD_SSHD = "port 22\npasswordauthentication no\n"
 
 
-def make_runner(config=GOOD_CONFIG, ps=GOOD_PS, ufw="Status: active\n", sshd=GOOD_SSHD, dpkg=0):
+def make_runner(config=GOOD_CONFIG, ps=GOOD_PS, ufw="Status: active\n", sshd=GOOD_SSHD, dpkg=0,
+                crontab=(1, "")):
     def runner(cmd, cwd=None):
+        if cmd[0] == "crontab":
+            return crontab
         if cmd[:3] == ["docker", "compose", "config"]:
             return (0, json.dumps(config)) if config is not None else (1, "")
         if cmd[:3] == ["docker", "compose", "ps"]:
@@ -50,9 +53,18 @@ def install(tmp_path):
     return tmp_path
 
 
-def results(install, **kw):
+GOOD_CRON = ("17 4 * * * root cd /opt/fuzzpan && docker compose exec -T board "
+             "python -m board.admin_cli prune 2>&1 | logger -t fuzzpan-prune\n")
+
+
+def results(install, cron=GOOD_CRON, **kw):
+    """cron: the text of /etc/cron.d/fuzzpan-prune in a stand-in /etc (None: no file)."""
     fetch = kw.pop("fetch", healthy_fetch)
-    ctx = doctor.Context(install, run_fn=make_runner(**kw), fetch_fn=fetch)
+    etc = install / "etc"
+    (etc / "cron.d").mkdir(parents=True, exist_ok=True)
+    if cron is not None:
+        (etc / "cron.d" / "fuzzpan-prune").write_text(cron)
+    ctx = doctor.Context(install, run_fn=make_runner(**kw), fetch_fn=fetch, etc=etc)
     return {r.name: r for r in doctor.run_checks(ctx)}
 
 
@@ -183,3 +195,21 @@ def test_json_output_is_a_list_of_results(install, monkeypatch, capsys):
     doctor.main(["--dir", str(install), "--json"])
     data = json.loads(capsys.readouterr().out)
     assert {"level", "name", "detail", "fix"} <= set(data[0])
+
+
+def test_prune_is_ok_when_cron_runs_it(install):
+    assert results(install)["prune"].level == doctor.OK
+
+
+def test_prune_warns_when_nothing_runs_it(install):
+    r = results(install, cron=None)["prune"]
+    assert r.level == doctor.WARN and "admin_cli prune" in r.fix
+
+
+def test_a_commented_out_prune_line_does_not_count(install):
+    assert results(install, cron="# " + GOOD_CRON)["prune"].level == doctor.WARN
+
+
+def test_prune_in_roots_crontab_counts(install):
+    r = results(install, cron=None, crontab=(0, GOOD_CRON.replace(" root ", " ")))
+    assert r["prune"].level == doctor.OK

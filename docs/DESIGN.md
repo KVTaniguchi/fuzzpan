@@ -70,9 +70,14 @@ a lane's flag and writes a `lane-sensitive-on`/`-off` entry with scope `shared`.
 forever). The template gives `*-money` lanes 396 days (13 months); migration 10
 does the same for existing ones. `admin_cli prune` deletes older posts and writes a
 `posts-pruned` entry per lane (lane, scope, count, cutoff; never any text) with scope
-`shared`, so each admin sees that posts in a private lane were pruned. Run it daily
-from the host (a cron line or timer running `docker compose exec -T board python -m
-board.admin_cli prune`). `admin_cli set-retention SLUG DAYS|off` changes a lane
+`shared`, so each admin sees that posts in a private lane were pruned. Two kinds of
+old post are kept (decisions/0014): a `question` that is still open (not answered by
+someone it was for), and any post that a kept post replies to, so no reply outlives
+its parent and a thread goes as a whole. `install.sh` schedules the prune daily in
+`/etc/cron.d/fuzzpan-prune` (as root, output to syslog tagged `fuzzpan-prune`) on
+install and every upgrade, and the doctor's `prune` check warns when no cron entry
+runs it. Lanes are for messages: lasting facts belong in a file or document that
+posts link to (docs/agents.md). `admin_cli set-retention SLUG DAYS|off` changes a lane
 (30 days minimum) and is audited as `lane-retention-set`. Pruning is the only way
 a post is deleted. Backup copies keep a pruned post until they age out.
 

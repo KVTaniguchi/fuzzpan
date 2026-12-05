@@ -792,16 +792,37 @@ def prune_posts(conn, now=None):
     pruned = {}
     for lane in conn.execute("SELECT * FROM lanes WHERE retention_days IS NOT NULL").fetchall():
         cutoff = (now - timedelta(days=lane["retention_days"])).isoformat(timespec="seconds")
-        conn.execute("DELETE FROM post_recipients WHERE post_id IN (SELECT id FROM posts "
-                     "WHERE lane_id = ? AND received_at < ?)", (lane["id"], cutoff))
-        count = conn.execute("DELETE FROM posts WHERE lane_id = ? AND received_at < ?",
-                             (lane["id"], cutoff)).rowcount
+        doomed = _prunable(conn, lane["id"], cutoff)
+        conn.executemany("DELETE FROM post_recipients WHERE post_id = ?", [(i,) for i in doomed])
+        conn.executemany("DELETE FROM posts WHERE id = ?", [(i,) for i in doomed])
+        count = len(doomed)
         if count:
             pruned[lane["slug"]] = count
             _audit(conn, "host", "posts-pruned", "shared", lane=lane["slug"],
                    lane_scope=lane["scope"], posts=count, older_than=cutoff,
                    retention_days=lane["retention_days"])
     return pruned
+
+
+def _prunable(conn, lane_id, cutoff):
+    """Ids of this lane's posts that may go (decisions/0014): older than the cutoff,
+    except open questions, anything a kept post replies to, and the answers that
+    close a kept question. So no reply outlives its parent, an unanswered ask never
+    vanishes, and an answered question never turns open again."""
+    rows = conn.execute("SELECT * FROM posts WHERE lane_id = ?", (lane_id,)).fetchall()
+    parent = {r["id"]: r["reply_to"] for r in rows}
+    questions = _post_dicts(conn, lane_id, [r for r in rows if r["purpose"] == "question"])
+    closers = {q["id"]: q["answered_in"] for q in questions}
+    keep = {r["id"] for r in rows if r["received_at"] >= cutoff}
+    keep |= {q["id"] for q in questions if not q["answered"]}
+    todo = list(keep)
+    while todo:
+        post_id = todo.pop()
+        for linked in [parent.get(post_id), *closers.get(post_id, ())]:
+            if linked in parent and linked not in keep:
+                keep.add(linked)
+                todo.append(linked)
+    return sorted(set(parent) - keep)
 
 
 def logout(conn, token):

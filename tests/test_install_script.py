@@ -268,6 +268,20 @@ def test_an_install_records_its_release_and_installs_fuzzpan_update(box):
     assert stat.S_IMODE(cmd.stat().st_mode) == 0o755
 
 
+def test_install_and_upgrade_schedule_the_daily_prune(box):
+    """decisions/0014: retention only works if something runs the prune."""
+    assert run(box, *GOOD, "--ref", "v0.1.0").returncode == 0
+    cron = box[1] / "root/etc/cron.d/fuzzpan-prune"
+    opt = box[1] / "opt"
+    line = next(l for l in cron.read_text().splitlines() if l and not l.startswith("#"))
+    assert line.split()[5] == "root"
+    assert f"cd {opt} && docker compose exec -T board python -m board.admin_cli prune" in line
+    assert stat.S_IMODE(cron.stat().st_mode) == 0o644
+    cron.unlink()
+    assert run(box, "--yes", "--ref", "v0.2.0", FAKE_RUNNING="1").returncode == 0
+    assert cron.exists()
+
+
 def test_an_upgrade_says_which_release_it_came_from(box):
     assert run(box, *GOOD, "--ref", "v0.1.0").returncode == 0
     r = run(box, "--yes", "--ref", "v0.2.0", FAKE_RUNNING="1")
