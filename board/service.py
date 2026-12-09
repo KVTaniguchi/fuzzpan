@@ -1114,6 +1114,8 @@ def read_posts(conn, caller, slug, since=None, limit=100):
     else:
         rows = conn.execute("SELECT * FROM posts WHERE lane_id = ? ORDER BY id DESC LIMIT ?",
                             (lane["id"], limit)).fetchall()[::-1]
+    if caller.kind == "agent":
+        record_read(conn, caller.id, full=since is None)
     return {"lane": slug, "name": lane["name"], "notice": lane["notice"],
             "readers": lane_readers(conn, lane),
             "posts": _post_dicts(conn, lane["id"], rows)}
@@ -1642,3 +1644,125 @@ def list_audit(conn, caller, limit=200):
                         "ORDER BY id DESC LIMIT ?", (caller.id, limit)).fetchall()
     return [{"ts": r["ts"], "actor": r["actor"], "action": r["action"],
              "detail": json.loads(r["detail"])} for r in rows]
+
+
+# --- Board health (decisions/0015) ---------------------------------------
+
+CHECK_GAP = 600           # reads closer together than this are one check
+HEALTH_KEEP_DAYS = 30     # rows older than this are dropped on the next write
+RHYTHM_DAYS = 14          # window for the usual gap and the share using since
+REFUSAL_DAYS = 7          # refusals shown on the page
+MIN_CHECKS_FOR_GAP = 3
+QUIET_FLOOR = 6 * 3600    # never "quieter than usual" sooner than this
+MAX_REASON_CHARS = 160
+AGENT_ACTIONS = {"read", "post", "create-lane", "whoami", "other"}
+
+
+def _forget_old_health(conn, now):
+    cutoff = now - HEALTH_KEEP_DAYS * 86400
+    conn.execute("DELETE FROM agent_checks WHERE last_at < ?", (cutoff,))
+    conn.execute("DELETE FROM agent_refusals WHERE ts < ?", (cutoff,))
+
+
+def record_read(conn, agent_id, full):
+    """A successful lane read by an agent: joins its latest check if that is less
+    than CHECK_GAP old, else starts one. `full` is a read without since."""
+    now = _now()
+    row = conn.execute("SELECT id FROM agent_checks WHERE agent_id = ? AND last_at >= ? "
+                       "ORDER BY last_at DESC LIMIT 1", (agent_id, now - CHECK_GAP)).fetchone()
+    if row:
+        conn.execute("UPDATE agent_checks SET last_at = ?, reads = reads + 1, "
+                     "full_reads = full_reads + ? WHERE id = ?", (now, int(full), row["id"]))
+    else:
+        _forget_old_health(conn, now)
+        conn.execute("INSERT INTO agent_checks (agent_id, started_at, last_at, reads, full_reads) "
+                     "VALUES (?, ?, ?, 1, ?)", (agent_id, now, now, int(full)))
+
+
+def record_refusal(conn, agent_id, action, lane_slug, status, reason):
+    """An agent request the board answered with an error. Only the board's own
+    message is kept, cut short; never anything the agent posted."""
+    now = _now()
+    _forget_old_health(conn, now)
+    lane = conn.execute("SELECT id FROM lanes WHERE slug = ?", (lane_slug,)).fetchone() \
+        if isinstance(lane_slug, str) else None
+    reason = reason if isinstance(reason, str) else f"HTTP {status}"
+    conn.execute("INSERT INTO agent_refusals (agent_id, ts, action, lane_id, status, reason) "
+                 "VALUES (?, ?, ?, ?, ?, ?)",
+                 (agent_id, now, action if action in AGENT_ACTIONS else "other",
+                  lane["id"] if lane else None, int(status), reason[:MAX_REASON_CHARS]))
+
+
+def _median(values):
+    values = sorted(values)
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+
+def _overdue(reply_by, now):
+    if not reply_by:
+        return False
+    try:
+        if ISO_DATE.fullmatch(reply_by):
+            due = datetime.strptime(reply_by, "%Y-%m-%d").replace(tzinfo=timezone.utc) \
+                + timedelta(days=1)
+        else:
+            due = datetime.fromisoformat(reply_by.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return due.timestamp() < now
+
+
+def health_summary(conn, caller):
+    """The Board health page: the caller's own agents' checks and refusals, and
+    open questions in lanes the caller can see (rule 7)."""
+    _require_admin(caller)
+    now = _now()
+    lanes = visible_lanes(conn, caller)
+    lane_slugs = {l["id"]: l["slug"] for l in lanes}
+
+    agents = []
+    for a in conn.execute("SELECT id, display_name FROM principals WHERE kind = 'agent' "
+                          "AND owner = ? AND status = 'active' ORDER BY id", (caller.id,)):
+        rows = conn.execute("SELECT started_at, last_at, reads, full_reads FROM agent_checks "
+                            "WHERE agent_id = ? AND last_at >= ? ORDER BY started_at",
+                            (a["id"], now - RHYTHM_DAYS * 86400)).fetchall()
+        last = max((r["last_at"] for r in rows), default=None)
+        starts = [r["started_at"] for r in rows]
+        gap = _median([b - a_ for a_, b in zip(starts, starts[1:])]) \
+            if len(starts) >= MIN_CHECKS_FOR_GAP else None
+        reads = sum(r["reads"] for r in rows)
+        agents.append({
+            "id": a["id"], "display_name": a["display_name"], "last_read": last,
+            "since_last": None if last is None else now - last,
+            "checks_7d": sum(1 for s in starts if s >= now - 7 * 86400),
+            "usual_gap": gap,
+            "since_share": (reads - sum(r["full_reads"] for r in rows)) / reads if reads else None,
+            "quiet": bool(gap and last is not None and now - last > max(3 * gap, QUIET_FLOOR)),
+        })
+
+    groups = {}
+    for r in conn.execute("SELECT f.* FROM agent_refusals f JOIN principals p ON p.id = f.agent_id "
+                          "WHERE p.owner = ? AND f.ts >= ? ORDER BY f.ts",
+                          (caller.id, now - REFUSAL_DAYS * 86400)):
+        key = (r["agent_id"], r["action"], lane_slugs.get(r["lane_id"]), r["status"], r["reason"])
+        g = groups.setdefault(key, {"agent": key[0], "action": key[1], "lane": key[2],
+                                    "status": key[3], "reason": key[4], "count": 0})
+        g["count"] += 1
+        g["last"] = r["ts"]
+    refusals = sorted(groups.values(), key=lambda g: (-g["count"], -g["last"]))
+
+    questions = []
+    for lane in lanes:
+        rows = conn.execute("SELECT * FROM posts WHERE lane_id = ? AND purpose = 'question' "
+                            "ORDER BY id", (lane["id"],)).fetchall()
+        for q in _post_dicts(conn, lane["id"], rows):
+            if q["answered"]:
+                continue
+            asked = datetime.fromisoformat(q["received_at"]).timestamp()
+            questions.append({"id": q["id"], "lane": lane["slug"], "author": q["author"],
+                              "for": q["for"], "asked": asked, "age": max(0, now - asked),
+                              "reply_by": q["reply_by"],
+                              "overdue": _overdue(q["reply_by"], now)})
+    questions.sort(key=lambda q: (q["asked"], q["id"]))
+    return {"agents": agents, "refusals": refusals, "questions": questions}
