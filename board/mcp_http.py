@@ -79,6 +79,24 @@ def _call(conn, who, name, args):
     raise KeyError(name)
 
 
+TOOL_ACTIONS = {"board_whoami": "whoami", "board_read_lane": "read", "board_post": "post",
+                "board_create_lane": "create-lane"}
+
+
+def _record_refusal(db_path, who, tool, args, error):
+    """Board health (decisions/0015): on its own connection, after the call's
+    connection rolled back. 401s never reach here; usage data never breaks a call."""
+    if who.kind != "agent" or error.status == 401:
+        return
+    lane = args.get("slug") if tool == "board_create_lane" else args.get("lane")
+    try:
+        with connect(db_path) as conn:
+            service.record_refusal(conn, who.id, TOOL_ACTIONS.get(tool, "other"), lane,
+                                   error.status, error.message)
+    except Exception:
+        pass
+
+
 def _result(id_, result):
     return {"jsonrpc": "2.0", "id": id_, "result": result}
 
@@ -117,6 +135,7 @@ def handle(db_path, who, message):
         except KeyError:
             return _error(id_, -32602, "unknown tool")
         except BoardError as e:
+            _record_refusal(db_path, who, params.get("name"), args, e)
             # A refusal is an expected outcome: show the model why, don't crash.
             return _result(id_, {"isError": True,
                                  "content": [{"type": "text", "text": f"refused: {e.message}"}]})

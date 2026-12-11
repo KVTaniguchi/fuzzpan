@@ -718,10 +718,38 @@ def _migration_17(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS lane_requests_open ON lane_requests (status, slug)")
 
 
+def _migration_18(conn):
+    """Board health (decisions/0015): agents' lane reads grouped into checks, and
+    the requests the board refused them. Usage data only, kept 30 days."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_checks (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            agent_id    TEXT NOT NULL,
+            started_at  REAL NOT NULL,
+            last_at     REAL NOT NULL,
+            reads       INTEGER NOT NULL DEFAULT 0,
+            full_reads  INTEGER NOT NULL DEFAULT 0
+        )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS agent_checks_agent "
+                 "ON agent_checks (agent_id, last_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS agent_checks_last ON agent_checks (last_at)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_refusals (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            agent_id  TEXT NOT NULL,
+            ts        REAL NOT NULL,
+            action    TEXT NOT NULL,
+            lane_id   INTEGER,
+            status    INTEGER NOT NULL,
+            reason    TEXT NOT NULL
+        )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS agent_refusals_ts ON agent_refusals (ts)")
+
+
 MIGRATIONS = [_migration_1, _migration_2, _migration_3, _migration_4, _migration_5,
               _migration_6, _migration_7, _migration_8, _migration_9, _migration_10,
               _migration_11, _migration_12, _migration_13, _migration_14,
-              _migration_15, _migration_16, _migration_17]
+              _migration_15, _migration_16, _migration_17, _migration_18]
 
 
 class DatabaseTooNew(Exception):
