@@ -144,7 +144,9 @@
       <div class="actions">{% if r.owner != who.id %}
         <form class="inline" method="post" action="/admin/lane-requests/{{ r.id }}/approve"><button class="btn">{{ "Ratify" if r.status == "provisional" else "Approve" }}</button></form>
         <form class="inline" method="post" action="/admin/lane-requests/{{ r.id }}/reject"><button class="btn danger">Reject</button></form>
-      {% else %}<span class="meta">waiting on another admin</span>{% endif %}</div>
+      {% else %}<span class="meta">waiting on another admin</span>
+        <form class="inline" method="post" action="/admin/lane-requests/{{ r.id }}/withdraw"><button class="btn quiet danger">Withdraw</button></form>
+      {% endif %}</div>
     </li>
     {% endfor %}
     {% for p in pending %}
@@ -162,7 +164,9 @@
       <div class="actions">{% if p.requested_by != who.id %}
         <form class="inline" method="post" action="/admin/pending/{{ p.id }}/approve"><button class="btn">{{ "Ratify" if p.status == "provisional" else "Approve" }}</button></form>
         <form class="inline" method="post" action="/admin/pending/{{ p.id }}/reject"><button class="btn danger">Reject</button></form>
-      {% elif not p.upgrade_reason %}<span class="meta">waiting on another admin</span>{% endif %}</div>
+      {% else %}{% if not p.upgrade_reason %}<span class="meta">waiting on another admin</span>{% endif %}
+        <form class="inline" method="post" action="/admin/pending/{{ p.id }}/withdraw"><button class="btn quiet danger">Withdraw</button></form>
+      {% endif %}</div>
     </li>
     {% endfor %}
   </ul>

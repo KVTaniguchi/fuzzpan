@@ -456,6 +456,8 @@ def create_app(db_path, secure_cookies=True):
 
     @app.post("/v1/admin/pending/{pending_id}/{decision}")
     def resolve(pending_id: int, decision: str, who=Depends(admin), conn=get_db):
+        if decision == "withdraw":
+            return service.withdraw_pending(conn, who, pending_id)
         if decision not in ("approve", "reject"):
             raise BoardError(404, "not found")
         return service.resolve_pending(conn, who, pending_id, decision == "approve")
@@ -479,6 +481,8 @@ def create_app(db_path, secure_cookies=True):
 
     @app.post("/v1/admin/lane-requests/{request_id}/{decision}")
     def resolve_lane(request_id: int, decision: str, who=Depends(admin), conn=get_db):
+        if decision == "withdraw":
+            return service.withdraw_lane_request(conn, who, request_id)
         if decision not in ("approve", "reject"):
             raise BoardError(404, "not found")
         return service.resolve_lane_request(conn, who, request_id, decision == "approve")
@@ -963,16 +967,22 @@ def create_app(db_path, secure_cookies=True):
 
     @app.post("/admin/lane-requests/{request_id}/{decision}")
     def admin_resolve_lane(request_id: int, decision: str, who=Depends(page_who), conn=get_db):
-        if decision not in ("approve", "reject"):
+        if decision == "withdraw":
+            service.withdraw_lane_request(conn, who, request_id)
+        elif decision in ("approve", "reject"):
+            service.resolve_lane_request(conn, who, request_id, decision == "approve")
+        else:
             raise BoardError(404, "not found")
-        service.resolve_lane_request(conn, who, request_id, decision == "approve")
         return RedirectResponse("/admin", status_code=303)
 
     @app.post("/admin/pending/{pending_id}/{decision}")
     def admin_resolve(pending_id: int, decision: str, who=Depends(page_who), conn=get_db):
-        if decision not in ("approve", "reject"):
+        if decision == "withdraw":
+            service.withdraw_pending(conn, who, pending_id)
+        elif decision in ("approve", "reject"):
+            service.resolve_pending(conn, who, pending_id, decision == "approve")
+        else:
             raise BoardError(404, "not found")
-        service.resolve_pending(conn, who, pending_id, decision == "approve")
         return RedirectResponse("/admin", status_code=303)
 
     return app

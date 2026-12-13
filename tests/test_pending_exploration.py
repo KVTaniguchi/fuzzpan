@@ -17,7 +17,8 @@ about how the board stores its changes:
 
 Moves: either admin sets any of the four rights; bob logs in for the first time
 (until then alice's changes are provisional); either admin approves or rejects
-each open change, and the newest closed one (which must be refused).
+each open change, and the newest closed one (which must be refused); either
+admin withdraws each of those (only the requester may, decisions/0016).
 
 Bounds, so it runs in a few seconds (about 4):
   * DEPTH = 8 moves. Every break this found in the old code showed within 8:
@@ -121,7 +122,8 @@ class World:
         targets += [r["id"] for r in rows if r["status"] not in OPEN][-1:]
         for pid in targets:
             for who in WHO:
-                out += [("resolve", who, pid, True), ("resolve", who, pid, False)]
+                out += [("resolve", who, pid, True), ("resolve", who, pid, False),
+                        ("withdraw", who, pid)]
         return out
 
 
@@ -132,6 +134,8 @@ def describe(path):
             words.append(f"{m[1]} sets {WORDS[m[2]]}")
         elif m[0] == "login":
             words.append("bob logs in")
+        elif m[0] == "withdraw":
+            words.append(f"{m[1]} withdraws #{m[2]}")
         else:
             words.append(f"{m[1]} {'approves' if m[3] else 'rejects'} #{m[2]}")
     return "; ".join(words)
@@ -156,6 +160,16 @@ def try_move(world, parent, rows, auth, move, is_new):
                     world.login_bob()
                 result = service.set_grant(conn, WHO[move[1]], "household", world.principal,
                                            *move[2])
+            elif move[0] == "withdraw":
+                who, pid = move[1], move[2]
+                if who == "bob":
+                    world.login_bob()
+                row = next(r for r in rows if r["id"] == pid)
+                service.withdraw_pending(conn, WHO[who], pid)
+                if row["status"] not in OPEN:
+                    problems.append("a closed change was withdrawn")
+                if row["requested_by"] != who:
+                    problems.append("someone withdrew a change they didn't ask for")
             else:
                 who, pid, approve = move[1], move[2], move[3]
                 if who == "bob":
