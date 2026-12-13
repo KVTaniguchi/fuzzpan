@@ -763,23 +763,51 @@ def resolve_lane_request(conn, caller, request_id, approve):
         status = "ratified"
     else:
         status = "rejected"
-        lane = conn.execute("SELECT * FROM lanes WHERE id = ?", (row["lane_id"],)).fetchone()
-        if lane is not None:
-            posts = conn.execute("SELECT count(*) FROM posts WHERE lane_id = ?",
-                                 (lane["id"],)).fetchone()[0]
-            conn.execute("DELETE FROM grants WHERE lane_id = ?", (lane["id"],))
-            conn.execute("UPDATE pending SET status = 'superseded', resolved_by = ?, "
-                         "resolved_at = ? WHERE lane_id = ? AND status IN "
-                         "('pending', 'provisional')", (caller.id, now_iso(), lane["id"]))
-            if not posts:
-                conn.execute("DELETE FROM pending WHERE lane_id = ?", (lane["id"],))
-                conn.execute("DELETE FROM lanes WHERE id = ?", (lane["id"],))
-                conn.execute("UPDATE lane_requests SET lane_id = NULL WHERE id = ?", (request_id,))
-            detail["lane_removed"] = not posts
+        _undo_provisional_lane(conn, caller, row, detail)
     conn.execute("UPDATE lane_requests SET status = ?, resolved_by = ?, resolved_at = ? "
                  "WHERE id = ?", (status, caller.id, now_iso(), request_id))
     _audit(conn, caller.id, f"lane-{status}", "shared", **detail)
     return {"id": request_id, "lane": row["slug"], "status": status}
+
+
+def _undo_provisional_lane(conn, caller, row, detail):
+    """A provisional lane request is turned down: every grant on its lane goes, and
+    the lane too if it holds no posts."""
+    lane = conn.execute("SELECT * FROM lanes WHERE id = ?", (row["lane_id"],)).fetchone()
+    if lane is None:
+        return
+    posts = conn.execute("SELECT count(*) FROM posts WHERE lane_id = ?",
+                         (lane["id"],)).fetchone()[0]
+    conn.execute("DELETE FROM grants WHERE lane_id = ?", (lane["id"],))
+    conn.execute("UPDATE pending SET status = 'superseded', resolved_by = ?, "
+                 "resolved_at = ? WHERE lane_id = ? AND status IN "
+                 "('pending', 'provisional')", (caller.id, now_iso(), lane["id"]))
+    if not posts:
+        conn.execute("DELETE FROM pending WHERE lane_id = ?", (lane["id"],))
+        conn.execute("DELETE FROM lanes WHERE id = ?", (lane["id"],))
+        conn.execute("UPDATE lane_requests SET lane_id = NULL WHERE id = ?", (row["id"],))
+    detail["lane_removed"] = not posts
+
+
+def withdraw_lane_request(conn, caller, request_id):
+    """The requester's owner takes back an open shared-lane request
+    (decisions/0016). Only ever removes: a pending one makes nothing, and a
+    provisional one is undone as a rejection is."""
+    _require_admin(caller)
+    if isinstance(request_id, bool) or not isinstance(request_id, int) or request_id not in INT64:
+        raise not_found()
+    row = conn.execute("SELECT * FROM lane_requests WHERE id = ?", (request_id,)).fetchone()
+    if row is None or row["status"] not in OPEN_LANE_REQUEST:
+        raise BoardError(404, "this lane request was already decided or withdrawn")
+    if row["owner"] != caller.id:
+        raise BoardError(403, "only the admin who asked can withdraw this lane request")
+    detail = {"request_id": request_id, "lane": row["slug"]}
+    if row["status"] == "provisional":
+        _undo_provisional_lane(conn, caller, row, detail)
+    conn.execute("UPDATE lane_requests SET status = 'withdrawn', resolved_by = ?, "
+                 "resolved_at = ? WHERE id = ?", (caller.id, now_iso(), request_id))
+    _audit(conn, caller.id, "lane-withdrawn", "shared", **detail)
+    return {"id": request_id, "lane": row["slug"], "status": "withdrawn"}
 
 
 def prune_posts(conn, now=None):
@@ -1636,6 +1664,29 @@ def resolve_pending(conn, caller, pending_id, approve):
                  (new_status, caller.id, now_iso(), pending_id))
     _audit(conn, caller.id, new_status, "shared", pending_id=pending_id)
     return {"id": pending_id, "status": new_status}
+
+
+def withdraw_pending(conn, caller, pending_id):
+    """The admin who asked for a shared-lane change takes it back (decisions/0016).
+    A pending change was never in effect, so nothing changes; a provisional one is
+    undone exactly as a rejection is. Only ever takes rights away, so no second
+    admin is needed. The row closes as `rejected`; the audit log says `withdrawn`."""
+    _require_admin(caller)
+    if isinstance(pending_id, bool) or not isinstance(pending_id, int) or pending_id not in INT64:
+        raise not_found()
+    row = conn.execute("SELECT * FROM pending WHERE id = ?", (pending_id,)).fetchone()
+    if row is None:
+        raise not_found()
+    if row["status"] not in ("pending", "provisional"):
+        raise BoardError(404, "this change was already decided or replaced")
+    if row["requested_by"] != caller.id:
+        raise BoardError(403, "only the admin who asked can withdraw this change")
+    if row["status"] == "provisional":
+        _reject_provisional(conn, caller, row)
+    conn.execute("UPDATE pending SET status = 'rejected', resolved_by = ?, resolved_at = ? "
+                 "WHERE id = ?", (caller.id, now_iso(), pending_id))
+    _audit(conn, caller.id, "withdrawn", "shared", pending_id=pending_id)
+    return {"id": pending_id, "status": "withdrawn"}
 
 
 def list_audit(conn, caller, limit=200):
