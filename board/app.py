@@ -141,6 +141,33 @@ def when(seconds):
 TEMPLATES.env.filters["when"] = when
 
 
+def span(seconds):
+    """A length of time in the largest whole unit: 45 min, 3 h, 2 days."""
+    seconds = int(seconds)
+    if seconds < 3600:
+        return f"{max(1, seconds // 60)} min"
+    if seconds < 2 * 86400:
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} days"
+
+
+TEMPLATES.env.filters["span"] = span
+
+# Board health (decisions/0015): which action an agent's REST request was.
+AGENT_ROUTES = [(re.compile(r"/v1/lanes/(?P<lane>[^/]+)/posts"), {"GET": "read", "POST": "post"}),
+                (re.compile(r"/v1/lanes"), {"POST": "create-lane"}),
+                (re.compile(r"/v1/me"), {"GET": "whoami"})]
+
+
+def agent_action(method, path):
+    """(action, lane slug or None) for an agent's REST request."""
+    for pattern, actions in AGENT_ROUTES:
+        m = pattern.fullmatch(path)
+        if m:
+            return actions.get(method, "other"), m.groupdict().get("lane")
+    return "other", None
+
+
 class LoginRequired(Exception):
     """A page needs a logged-in admin; the browser is sent to the login page."""
 
@@ -200,6 +227,7 @@ def create_app(db_path, secure_cookies=True):
         """The API always answers {"error": ...}. Everywhere else a person is
         reading, so they get a plain page with a way back, never raw JSON."""
         path = request.url.path
+        request.state.refusal = message  # for board health, if an agent asked
         if path.startswith(("/v1/", "/mcp", "/oauth/token", "/oauth/register",
                             "/passkey/options")) \
                 or path == "/healthz":
@@ -235,6 +263,23 @@ def create_app(db_path, secure_cookies=True):
         path = _SECRET_PATH.sub(r"\1[redacted]", request.url.path)
         log.info("agent=%s %s %s%s -> %d", agent, request.method, path, cursor, status)
 
+    async def record_agent_refusal(request, status):
+        """Keep an agent's refused request for board health (decisions/0015), on
+        its own connection: the request's own was rolled back with the error."""
+        agent = getattr(request.state, "agent", None)
+        if agent is None or not 400 <= status < 500 or status == 401:
+            return
+        action, lane = agent_action(request.method, request.url.path)
+        reason = getattr(request.state, "refusal", None)
+
+        def write():
+            with connect(app.state.db_path) as conn:
+                service.record_refusal(conn, agent, action, lane, status, reason)
+        try:
+            await run_in_threadpool(write)
+        except Exception:  # usage data never turns an answer into a 500
+            log.exception("could not record a refusal for %s", agent)
+
     @app.middleware("http")
     async def hardening(request: Request, call_next):
         """Refuse cross-origin unsafe requests that ride on the session cookie,
@@ -259,6 +304,7 @@ def create_app(db_path, secure_cookies=True):
                 log_agent_request(request, 500)
                 raise
         log_agent_request(request, response.status_code)
+        await record_agent_refusal(request, response.status_code)
         if "Content-Security-Policy" not in response.headers:  # a route may set its own
             response.headers["Content-Security-Policy"] = CSP
         # Not no-referrer: with that, browsers send "Origin: null" on form posts,
@@ -768,6 +814,11 @@ def create_app(db_path, secure_cookies=True):
                           status_code=e.status)
         return render(request, "invite.html", invite=invite, error=None, code=code,
                       base=public_base(request), check_request=CHECK_REQUEST)
+
+    @app.get("/admin/health")
+    def health_page(request: Request, who=Depends(page_who), conn=get_db):
+        return render(request, "health.html", who=who,
+                      health=service.health_summary(conn, who))
 
     @app.get("/admin")
     def admin_page(request: Request, who=Depends(page_who), conn=get_db):

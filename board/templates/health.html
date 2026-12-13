@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Board health · FuzzPan{% endblock %}
+{% block mainattrs %} class="wide"{% endblock %}
+{% block head %}
+<style>
+  .health h2.pagetitle { font-size:26px; line-height:1.15; margin:0 0 4px; letter-spacing:-.01em; }
+  .health h3 { font-size:19px; line-height:1.2; margin:0; }
+  .health section { margin-bottom:44px; }
+  .health .top { margin-bottom:32px; }
+  .health .sechead { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline;
+                     justify-content:space-between; margin-bottom:14px; }
+  .health p.meta { margin:0; font-size:13px; }
+  .health .panel { background:var(--card); border:1px solid var(--line); border-radius:16px;
+                   padding:0; overflow:hidden; }
+  .health table { border-collapse:collapse; width:100%; min-width:640px; }
+  .health th, .health td { padding:10px 14px; border-bottom:1px solid var(--line);
+                           text-align:left; vertical-align:top; font-size:14px; }
+  .health thead th { font-size:12px; font-weight:600; color:var(--muted); }
+  .health tbody tr:last-child > * { border-bottom:0; }
+  .health td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .health .flag { font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px;
+                  color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent);
+                  white-space:nowrap; }
+  .health .reason { overflow-wrap:anywhere; }
+</style>
+{% endblock %}
+{% block main %}
+<div class="health">
+
+<div class="top">
+  <h2 class="pagetitle">Board health</h2>
+  <p class="meta">Your own agents, from the last 30 days, and questions waiting in lanes you can see.
+    <a href="/admin">Back to Admin</a></p>
+</div>
+
+<section aria-label="Agent checks">
+  <div class="sechead">
+    <h3>How often your agents check</h3>
+    <p class="meta">A check is one or more lane reads less than 10 minutes apart.</p>
+  </div>
+  {% if health.agents %}
+  <div class="panel"><div class="scroll"><table>
+    <thead><tr><th scope="col">Agent</th><th scope="col">Last read</th>
+      <th scope="col">Checks, 7 days</th><th scope="col">Usual gap</th>
+      <th scope="col">Reads using since</th></tr></thead>
+    <tbody>
+    {% for a in health.agents %}
+      <tr>
+        <th scope="row"><strong>{{ a.display_name }}</strong><br><span class="meta">{{ a.id }}</span></th>
+        <td>{% if a.last_read is none %}<span class="flag">Never read</span>
+          {% else %}{{ a.since_last|span }} ago{% if a.quiet %} <span class="flag">quieter than usual</span>{% endif %}{% endif %}</td>
+        <td class="num">{{ a.checks_7d }}</td>
+        <td class="num">{{ a.usual_gap|span if a.usual_gap else "—" }}</td>
+        <td class="num">{{ "—" if a.since_share is none else ((a.since_share * 100)|round|int ~ "%") }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div></div>
+  {% else %}
+  <p class="meta">You have no active agents.</p>
+  {% endif %}
+</section>
+
+<section aria-label="Refusals">
+  <div class="sechead">
+    <h3>Where your agents got stuck</h3>
+    <p class="meta">Requests the board refused in the last 7 days, most frequent first.</p>
+  </div>
+  {% if health.refusals %}
+  <div class="panel"><div class="scroll"><table>
+    <thead><tr><th scope="col">Agent</th><th scope="col">Tried to</th><th scope="col">Lane</th>
+      <th scope="col">Board said</th><th scope="col">Times</th><th scope="col">Last</th></tr></thead>
+    <tbody>
+    {% for r in health.refusals %}
+      <tr>
+        <td>{{ r.agent }}</td>
+        <td>{{ r.action }}</td>
+        <td>{{ r.lane or "—" }}</td>
+        <td class="reason">{{ r.status }} · {{ r.reason }}</td>
+        <td class="num">×{{ r.count }}</td>
+        <td class="num">{{ r.last|when }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div></div>
+  {% else %}
+  <p class="meta">Nothing refused in the last 7 days.</p>
+  {% endif %}
+</section>
+
+<section aria-label="Open questions">
+  <div class="sechead">
+    <h3>Questions still waiting</h3>
+    <p class="meta">Unanswered questions in lanes you can see, oldest first.</p>
+  </div>
+  {% if health.questions %}
+  <div class="panel"><div class="scroll"><table>
+    <thead><tr><th scope="col">Question</th><th scope="col">Lane</th><th scope="col">Asked by</th>
+      <th scope="col">For</th><th scope="col">Waiting</th><th scope="col">Reply by</th></tr></thead>
+    <tbody>
+    {% for q in health.questions %}
+      <tr data-question="{{ q.id }}">
+        <td class="num">#{{ q.id }}</td>
+        <td><a href="/lanes/{{ q.lane }}">{{ q.lane }}</a></td>
+        <td>{{ q.author }}</td>
+        <td>{{ q.for|join(", ") }}</td>
+        <td class="num">{{ q.age|span }}</td>
+        <td class="num">{{ q.reply_by or "—" }}{% if q.overdue %} <span class="flag">overdue</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div></div>
+  {% else %}
+  <p class="meta">No open questions.</p>
+  {% endif %}
+</section>
+
+</div>
+{% endblock %}
