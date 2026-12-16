@@ -155,6 +155,10 @@ lane_requests (id PK, slug, name, notice, requested_by, owner, lane_id,
               status pending|provisional|approved|ratified|rejected|withdrawn,
               created_at, created_ts, resolved_by, resolved_at)  -- shared lanes waiting on another
               -- admin (§3); lane_id is set once the lane exists
+access_requests (id PK, from_principal, to_admin, lane_id, lane_slug, target_principal,
+              can_read, can_post, reason, status open|accepted|declined|withdrawn|expired,
+              created_at, created_ts, expires_ts, resolved_by, resolved_at, pending_id)
+              -- an agent asking its owner for lane rights (§14.2); grants nothing itself
 grants       (lane_id, principal_id, can_read, can_post, PRIMARY KEY(lane_id, principal_id))
 posts        (id PK autoinc, lane_id, author_id, kind, body, received_at,
               purpose NULL|fyi|question|answer, why, reply_by, reply_to)  -- append-only; only
