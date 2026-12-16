@@ -746,10 +746,40 @@ def _migration_18(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS agent_refusals_ts ON agent_refusals (ts)")
 
 
+def _migration_19(conn):
+    """Agent access requests (DESIGN.md §14.2): an agent asks its owner for read or
+    post on a lane, for itself or a sibling. A row grants nothing by itself."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS access_requests (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            from_principal   TEXT NOT NULL,
+            to_admin         TEXT NOT NULL,
+            lane_id          INTEGER,
+            lane_slug        TEXT NOT NULL,
+            target_principal TEXT NOT NULL,
+            can_read         INTEGER NOT NULL,
+            can_post         INTEGER NOT NULL,
+            reason           TEXT NOT NULL,
+            status           TEXT NOT NULL CHECK (status IN ('open', 'accepted', 'declined',
+                                                             'withdrawn', 'expired')),
+            created_at       TEXT NOT NULL,
+            created_ts       REAL NOT NULL,
+            expires_ts       REAL NOT NULL,
+            resolved_by      TEXT,
+            resolved_at      TEXT,
+            pending_id       INTEGER
+        )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS access_requests_open "
+                 "ON access_requests (status, to_admin)")
+    conn.execute("CREATE INDEX IF NOT EXISTS access_requests_from "
+                 "ON access_requests (from_principal, created_ts)")
+
+
 MIGRATIONS = [_migration_1, _migration_2, _migration_3, _migration_4, _migration_5,
               _migration_6, _migration_7, _migration_8, _migration_9, _migration_10,
               _migration_11, _migration_12, _migration_13, _migration_14,
-              _migration_15, _migration_16, _migration_17, _migration_18]
+              _migration_15, _migration_16, _migration_17, _migration_18,
+              _migration_19]
 
 
 class DatabaseTooNew(Exception):

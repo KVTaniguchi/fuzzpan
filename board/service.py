@@ -474,6 +474,10 @@ def remove_lane(conn, slug):
     conn.execute("UPDATE lane_requests SET status = CASE WHEN status IN ('pending', 'provisional') "
                  "THEN 'withdrawn' ELSE status END, lane_id = NULL WHERE lane_id = ?",
                  (lane["id"],))
+    for row in conn.execute("SELECT * FROM access_requests WHERE lane_id = ? AND "
+                            "status = 'open'", (lane["id"],)).fetchall():
+        _close_request(conn, "host", row, "withdrawn", "request-withdraw")
+    conn.execute("UPDATE access_requests SET lane_id = NULL WHERE lane_id = ?", (lane["id"],))
     conn.execute("DELETE FROM lanes WHERE id = ?", (lane["id"],))
     _audit(conn, "host", "lane-removed", "shared", lane=slug, lane_scope=lane["scope"],
            grants=grants, requests=requests)
@@ -1201,6 +1205,7 @@ def revoke_agent(conn, caller, principal_id):
                  "replaces_token = 1 AND status = 'open'", (principal_id,))
     _audit(conn, caller.id, "revoke", caller.id, principal=principal_id)
     _withdraw_lane_requests(conn, caller.id, principal_id)
+    _withdraw_access_requests(conn, caller.id, principal_id)
     return {"id": principal_id, "status": "revoked"}
 
 
@@ -1817,3 +1822,235 @@ def health_summary(conn, caller):
                               "overdue": _overdue(q["reply_by"], now)})
     questions.sort(key=lambda q: (q["asked"], q["id"]))
     return {"agents": agents, "refusals": refusals, "questions": questions}
+
+
+# --- Agent access requests (DESIGN.md §14.2, §14.3) -----------------------
+#
+# An agent asks its owner for read or post on a lane, for itself or a sibling.
+# A request changes nothing: only an admin accepting it moves a right, through
+# set_grant, so shared lanes still need both admins (rule 8). No agent route
+# accepts or declines anything.
+
+MAX_REQUEST_REASON_CHARS = 500
+MAX_REQUEST_BODY_BYTES = 1024
+MAX_OPEN_REQUESTS_PER_AGENT = 3
+MAX_OPEN_REQUESTS_PER_ADMIN = 20
+MAX_REQUESTS_PER_HOUR = 10
+REQUEST_SECONDS = 7 * 24 * 3600
+REQUEST_CLOSED = "this request was already decided, withdrawn or expired"
+
+
+def _expire_requests(conn):
+    """Close open requests past their 7 days. Run before anything reads them."""
+    now = _now()
+    rows = conn.execute("SELECT id, to_admin FROM access_requests WHERE status = 'open' "
+                        "AND expires_ts <= ?", (now,)).fetchall()
+    for r in rows:
+        conn.execute("UPDATE access_requests SET status = 'expired', resolved_at = ? "
+                     "WHERE id = ?", (now_iso(), r["id"]))
+        _audit(conn, "board", "request-expire", r["to_admin"], request_id=r["id"])
+
+
+def _request_dict(row):
+    return {"id": row["id"], "from": row["from_principal"], "lane": row["lane_slug"],
+            "target": row["target_principal"], "can_read": bool(row["can_read"]),
+            "can_post": bool(row["can_post"]), "reason": row["reason"],
+            "status": row["status"], "created_at": row["created_at"],
+            "expires_at": datetime.fromtimestamp(row["expires_ts"], timezone.utc)
+            .isoformat(timespec="seconds"),
+            "resolved_by": row["resolved_by"], "resolved_at": row["resolved_at"],
+            "pending_id": row["pending_id"]}
+
+
+def _require_agent(caller):
+    if caller.kind != "agent":
+        raise BoardError(403, "only an agent asks for access; an admin grants it directly")
+
+
+def _request_id(request_id):
+    if isinstance(request_id, bool) or not isinstance(request_id, int) or request_id not in INT64:
+        raise not_found()
+    return request_id
+
+
+def create_access_request(conn, caller, slug, target=None, can_read=False, can_post=False,
+                          reason=None):
+    """An agent asks its owner for rights on a lane. Returns (request, created):
+    an identical open request is returned as it is, not made twice."""
+    _require_agent(caller)
+    if not (isinstance(can_read, bool) and isinstance(can_post, bool)):
+        raise BoardError(400, "can_read and can_post must be true or false")
+    if not (can_read or can_post):
+        raise BoardError(400, "ask for can_read, can_post or both")
+    if not _is_text(reason) or not reason.strip() \
+            or len(reason.strip()) > MAX_REQUEST_REASON_CHARS:
+        raise BoardError(400, f"give a reason of 1 to {MAX_REQUEST_REASON_CHARS} characters")
+    owner = caller.owner
+    # Only lanes the owner administers. Any other lane, real or not, is the same 404,
+    # so a request can't find out whether another admin's private lane exists.
+    lane = _lane(conn, slug)
+    if lane is None or lane["scope"] not in (owner, "shared"):
+        raise not_found()
+    target = caller.id if target is None else target
+    if not _is_text(target) or own_agent(conn, owner, target, active_only=True) is None:
+        raise not_found()
+    _expire_requests(conn)
+    same = conn.execute(
+        "SELECT * FROM access_requests WHERE status = 'open' AND from_principal = ? "
+        "AND lane_id = ? AND target_principal = ?", (caller.id, lane["id"], target)).fetchone()
+    if same is not None:
+        return _request_dict(same), False
+    now = _now()
+    if conn.execute("SELECT count(*) FROM access_requests WHERE from_principal = ? "
+                    "AND created_ts > ?", (caller.id, now - 3600)).fetchone()[0] \
+            >= MAX_REQUESTS_PER_HOUR:
+        raise BoardError(429, f"an agent may make at most {MAX_REQUESTS_PER_HOUR} "
+                              "requests an hour")
+    if conn.execute("SELECT count(*) FROM access_requests WHERE from_principal = ? "
+                    "AND status = 'open'", (caller.id,)).fetchone()[0] \
+            >= MAX_OPEN_REQUESTS_PER_AGENT:
+        raise BoardError(429, f"an agent may have at most {MAX_OPEN_REQUESTS_PER_AGENT} "
+                              "open requests; withdraw one or wait for an answer")
+    if conn.execute("SELECT count(*) FROM access_requests WHERE to_admin = ? "
+                    "AND status = 'open'", (owner,)).fetchone()[0] \
+            >= MAX_OPEN_REQUESTS_PER_ADMIN:
+        raise BoardError(429, "your owner has too many open requests waiting; "
+                              "try again once they have answered some")
+    cur = conn.execute(
+        "INSERT INTO access_requests (from_principal, to_admin, lane_id, lane_slug, "
+        "target_principal, can_read, can_post, reason, status, created_at, created_ts, "
+        "expires_ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+        (caller.id, owner, lane["id"], lane["slug"], target, int(can_read), int(can_post),
+         reason.strip(), now_iso(), now, now + REQUEST_SECONDS))
+    # The reason stays out of the audit log: it is the agent's text, not the board's.
+    _audit(conn, caller.id, "request-create", owner, request_id=cur.lastrowid,
+           lane=lane["slug"], target=target, rights=(can_read, can_post))
+    row = conn.execute("SELECT * FROM access_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _request_dict(row), True
+
+
+def list_own_requests(conn, caller):
+    """The calling agent's own requests, newest first."""
+    _require_agent(caller)
+    _expire_requests(conn)
+    rows = conn.execute("SELECT * FROM access_requests WHERE from_principal = ? "
+                        "ORDER BY id DESC LIMIT 100", (caller.id,)).fetchall()
+    return [_request_dict(r) for r in rows]
+
+
+def withdraw_access_request(conn, caller, request_id):
+    """The agent that asked takes back its own open request."""
+    _require_agent(caller)
+    request_id = _request_id(request_id)
+    _expire_requests(conn)
+    row = conn.execute("SELECT * FROM access_requests WHERE id = ? AND from_principal = ?",
+                       (request_id, caller.id)).fetchone()
+    if row is None:
+        raise not_found()
+    if row["status"] != "open":
+        raise BoardError(409, REQUEST_CLOSED)
+    _close_request(conn, caller.id, row, "withdrawn", "request-withdraw")
+    return {"id": request_id, "status": "withdrawn"}
+
+
+def _close_request(conn, actor, row, status, action, pending_id=None, **detail):
+    conn.execute("UPDATE access_requests SET status = ?, resolved_by = ?, resolved_at = ?, "
+                 "pending_id = ? WHERE id = ?",
+                 (status, actor, now_iso(), pending_id, row["id"]))
+    _audit(conn, actor, action, row["to_admin"], request_id=row["id"], lane=row["lane_slug"],
+           target=row["target_principal"], **detail)
+
+
+def _withdraw_access_requests(conn, actor, agent_id):
+    """An agent is revoked: its open requests, and any asking for it, are withdrawn."""
+    for row in conn.execute("SELECT * FROM access_requests WHERE status = 'open' AND "
+                            "(from_principal = ? OR target_principal = ?)",
+                            (agent_id, agent_id)).fetchall():
+        _close_request(conn, actor, row, "withdrawn", "request-withdraw")
+
+
+def _routed_request(conn, caller, request_id):
+    """An open request routed to this admin. Anyone else's is a 404 (rule 7)."""
+    _require_admin(caller)
+    request_id = _request_id(request_id)
+    _expire_requests(conn)
+    row = conn.execute("SELECT * FROM access_requests WHERE id = ? AND to_admin = ?",
+                       (request_id, caller.id)).fetchone()
+    if row is None:
+        raise not_found()
+    if row["status"] != "open":
+        raise BoardError(409, REQUEST_CLOSED)
+    return row
+
+
+def accept_access_request(conn, caller, request_id, can_read=None, can_post=None):
+    """The owner accepts, acting on the structured fields only; the reason is never
+    read. `can_read`/`can_post` may narrow what was asked, never widen it. Rights
+    are added to what the target holds, never taken away. On a shared lane this is
+    an ordinary set_grant, so it is pending or provisional until the other admin
+    decides (§6)."""
+    row = _routed_request(conn, caller, request_id)
+    asked = (bool(row["can_read"]), bool(row["can_post"]))
+    give = (asked[0] if can_read is None else can_read,
+            asked[1] if can_post is None else can_post)
+    if not all(isinstance(g, bool) for g in give):
+        raise BoardError(400, "can_read and can_post must be true or false")
+    if _beyond(give, asked):
+        raise BoardError(400, "accepting can narrow what was asked, never widen it")
+    if not any(give):
+        raise BoardError(400, "accept at least one right, or decline the request")
+    lane = conn.execute("SELECT * FROM lanes WHERE id = ?", (row["lane_id"],)).fetchone()
+    if lane is None or not administers(caller, lane) \
+            or own_agent(conn, caller.id, row["target_principal"], active_only=True) is None:
+        raise BoardError(409, "the lane or the agent is gone; decline the request instead")
+    held = _grant(conn, lane["id"], row["target_principal"])
+    after = tuple(h or g for h, g in zip(held, give))
+    if _beyond(after, held):
+        result = set_grant(conn, caller, lane["slug"], row["target_principal"], *after)
+    else:
+        result = {"status": "applied"}  # already held: nothing to change
+    pending_id = result.get("pending_id")
+    _close_request(conn, caller.id, row, "accepted", "request-accept", pending_id=pending_id,
+                   rights=give, grant=result["status"])
+    out = {"id": row["id"], "status": "accepted", "grant": result["status"]}
+    if pending_id is not None:
+        out["pending_id"] = pending_id
+    return out
+
+
+def decline_access_request(conn, caller, request_id):
+    row = _routed_request(conn, caller, request_id)
+    _close_request(conn, caller.id, row, "declined", "request-decline")
+    return {"id": row["id"], "status": "declined"}
+
+
+def _inbox(conn, admin):
+    """Everything waiting on this admin: shared-lane changes and new-lane requests
+    another admin asked for, and agent requests routed to them."""
+    _expire_requests(conn)
+    who = Caller(admin, "human", admin)
+    approvals = [r for r in list_pending(conn, who) if r["requested_by"] != admin]
+    lanes = [r for r in list_lane_requests(conn, who) if r["owner"] != admin]
+    requests = [_request_dict(r) for r in conn.execute(
+        "SELECT * FROM access_requests WHERE to_admin = ? AND status = 'open' ORDER BY id",
+        (admin,))]
+    return approvals, lanes, requests
+
+
+def admin_inbox(conn, caller):
+    _require_admin(caller)
+    approvals, lanes, requests = _inbox(conn, caller.id)
+    return {"approvals": approvals, "lane_requests": lanes, "requests": requests,
+            "waiting": len(approvals) + len(lanes) + len(requests)}
+
+
+def inbox_summary(conn, caller):
+    """For an agent: what waits on its owner, as counts and ids only. It can't act
+    on any of it, and it carries no lane, agent or reason."""
+    _require_agent(caller)
+    approvals, lanes, requests = _inbox(conn, caller.owner)
+    return {"owner": caller.owner,
+            "approvals": {"count": len(approvals), "ids": [r["id"] for r in approvals]},
+            "lane_requests": {"count": len(lanes), "ids": [r["id"] for r in lanes]},
+            "requests": {"count": len(requests), "ids": [r["id"] for r in requests]},
+            "waiting": len(approvals) + len(lanes) + len(requests)}

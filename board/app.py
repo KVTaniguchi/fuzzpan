@@ -434,6 +434,32 @@ def create_app(db_path, secure_cookies=True):
                                        p.get("name"), p.get("shared", False), p.get("notice"))
         return JSONResponse(made, status_code=202 if made["status"] == "pending" else 201)
 
+    # --- Agent access requests (DESIGN.md §14.2). Agents ask; only an admin
+    # accepts or declines, on the admin API below. -------------------------
+
+    @app.post("/v1/requests")
+    async def create_request(request: Request, who=Depends(caller), conn=get_db):
+        raw = await request.body()
+        if len(raw) > service.MAX_REQUEST_BODY_BYTES:
+            raise BoardError(413, "request too large")
+        p = json_object(raw)
+        made, created = await run_in_threadpool(
+            service.create_access_request, conn, who, p.get("lane"), p.get("target"),
+            p.get("can_read", False), p.get("can_post", False), p.get("reason"))
+        return JSONResponse(made, status_code=201 if created else 200)
+
+    @app.get("/v1/requests")
+    def own_requests(who=Depends(caller), conn=get_db):
+        return service.list_own_requests(conn, who)
+
+    @app.post("/v1/requests/{request_id}/withdraw")
+    def withdraw_request(request_id: int, who=Depends(caller), conn=get_db):
+        return service.withdraw_access_request(conn, who, request_id)
+
+    @app.get("/v1/inbox/summary")
+    def inbox_summary(who=Depends(caller), conn=get_db):
+        return service.inbox_summary(conn, who)
+
     # --- Admin API -------------------------------------------------------
 
     @app.get("/v1/admin/principals")
@@ -532,6 +558,23 @@ def create_app(db_path, secure_cookies=True):
         if decision not in ("approve", "reject"):
             raise BoardError(404, "not found")
         return service.resolve_lane_request(conn, who, request_id, decision == "approve")
+
+    @app.get("/v1/admin/inbox")
+    def admin_inbox(who=Depends(admin), conn=get_db):
+        return service.admin_inbox(conn, who)
+
+    @app.post("/v1/admin/requests/{request_id}/{decision}")
+    async def decide_request(request_id: int, decision: str, request: Request,
+                             who=Depends(admin), conn=get_db):
+        if decision == "decline":
+            return await run_in_threadpool(service.decline_access_request, conn, who,
+                                           request_id)
+        if decision != "accept":
+            raise BoardError(404, "not found")
+        raw = await request.body()
+        p = json_object(raw) if raw.strip() else {}
+        return await run_in_threadpool(service.accept_access_request, conn, who, request_id,
+                                       p.get("can_read"), p.get("can_post"))
 
     @app.get("/v1/admin/audit")
     def audit(who=Depends(admin), conn=get_db):

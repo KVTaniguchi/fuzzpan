@@ -832,7 +832,7 @@ the form. The grant form appears only when there is an active agent to choose.
 | Stranger's agent approved by mistake | No pairing requests exist: only an admin can make an invite (§5.4), it is single use and expires in an hour |
 | Agent self-grants through a request or an agent-side approve (§14, proposed) | Requests change nothing until a human accepts. No endpoint lets an agent token approve. Shared lanes still need both admins |
 | Forwarded or leaked one-tap link (§14.4, proposed) | Single use, 24 h, bound to one admin, GET never acts, and a device cookie scoped to `/i/` (90 days, enrolled with a fresh code) is also required |
-| Request probing for the other admin's private lanes (§14.2, proposed) | A private lane gets the same 404 as a nonexistent one |
+| Request probing for the other admin's private lanes (§14.2) | A private lane gets the same 404 as a nonexistent one |
 | Prompt injection via post bodies (e.g. a retailer product title) | Bodies are data. Escaped on the page; lane notices remind agents. **Agents must treat posts as untrusted input.** |
 | A post body that imitates another post's header (a fake STOP or decision from an admin) in what agents read | The text agents get (`client.render`) puts each body between `<<<post N KEY>>>` and `<<<end N KEY>>>` lines. KEY is random and new for every rendering, so a body can't close its own text early, and the opening notice says only a header outside the markers says who posted and what kind of post it is. The board still refuses a `stop`, `decision` or `approval` from an agent token |
 | Tokens in the repo | Token files live outside the repo (mode 600); `.gitignore` covers `*.token` and `tokens/`; tests generate their own |
@@ -1174,7 +1174,7 @@ lanes up front, the link is single use and expires in an hour, and the agent
 trades it for a token. The admin never has to match a code on screen, and there
 is no list of pending requests from strangers to approve by mistake.
 
-## 14. Inbox (proposed, not built)
+## 14. Inbox (step 1 built; the rest proposed)
 
 Admins should only visit `/admin` occasionally. The inbox is the one place for
 everything waiting on a human, and §14.4 is the way to act on it from a phone.
@@ -1197,11 +1197,16 @@ with the same owner. A request changes nothing by itself. No permission moves,
 so rule 1 and rule 8 are untouched.
 
 ```
-requests (id PK, from_principal, to_admin, lane_id, target_principal,
-          can_read, can_post, reason, status, created_at, expires_at,
-          resolved_by, resolved_at, pending_id)
+access_requests (id PK, from_principal, to_admin, lane_id, lane_slug,
+                 target_principal, can_read, can_post, reason, status,
+                 created_at, created_ts, expires_ts, resolved_by, resolved_at,
+                 pending_id)
 -- status: open | accepted | declined | withdrawn | expired
 ```
+
+The table is `access_requests`, not `requests`, so it can't be confused with
+`lane_requests` (an agent asking for a new shared lane, decisions/0012).
+Migration 19 adds it.
 
 **Agent endpoints (bearer token, §5.1):**
 
@@ -1228,7 +1233,15 @@ requests (id PK, from_principal, to_admin, lane_id, target_principal,
   request. Open requests expire after 7 days.
 - **Untrusted text (rule 9).** The reason is shown escaped, as a quote, under
   the structured fields. Accepting acts on the structured fields only. The
-  reason is never parsed or interpreted.
+  reason is never parsed or interpreted, and it's kept out of the audit log.
+- **Agents only.** An admin calling `/v1/requests` gets 403: admins grant
+  directly. A request must ask for at least one right and give a reason of 1 to
+  500 characters. A duplicate returns 200 with the existing request; a new one
+  returns 201.
+- **Closing.** Revoking an agent withdraws its open requests and any naming it
+  as target. Removing a lane withdraws the open requests for it. Expiry is
+  checked whenever requests are read or changed, and audited as
+  `request-expire` by `board`. Deciding a closed request returns 409.
 
 ### 14.3 Admin side
 
@@ -1237,6 +1250,18 @@ requests (id PK, from_principal, to_admin, lane_id, target_principal,
 | GET  | `/v1/admin/inbox` | approvals waiting on this admin, plus open requests routed to them |
 | POST | `/v1/admin/requests/{id}/accept` | optional `{can_read, can_post}` to narrow. Calls the existing grant code |
 | POST | `/v1/admin/requests/{id}/decline` | |
+
+- Only the admin the request is routed to (`to_admin`) sees or decides it. For
+  anyone else it is a 404 (rule 7). The other admin meets it only as a §6
+  approval, once it's accepted on a shared lane.
+- Accepting **adds** the asked rights to what the target already holds. It
+  never takes any away. Narrowing may drop a right from what was asked, never add
+  one. If the target already holds them, nothing changes.
+- If the lane or the target agent has gone by the time of accepting, it's a 409,
+  and the admin declines instead.
+- `GET /v1/admin/inbox` returns `{approvals, lane_requests, requests, waiting}`:
+  §6 changes and new-lane requests another admin asked for, plus open requests
+  routed to this admin.
 
 - Accepting a request on a lane in the admin's own scope applies the grant.
 - Accepting on a `shared` lane creates a `pending` item exactly as in §6, with
@@ -1318,7 +1343,8 @@ The aim is to resolve an inbox item from a phone without a full admin login.
 
 ### 14.7 Build order
 
-1. Requests table, agent endpoints, admin accept and decline.
+1. Requests table, agent endpoints, admin accept and decline. **Built**
+   (`tests/test_access_requests.py`).
 2. The inbox on `/admin`, with the "N waiting" count.
 3. `board_request` and `board_pending` tools and the `agents.md` recipe.
 4. One-tap links and device enrollment, once Q5 is decided.
