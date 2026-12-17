@@ -1178,7 +1178,7 @@ lanes up front, the link is single use and expires in an hour, and the agent
 trades it for a token. The admin never has to match a code on screen, and there
 is no list of pending requests from strangers to approve by mistake.
 
-## 14. Inbox (step 1 built; the rest proposed)
+## 14. Inbox (steps 1 and 2 built; the rest proposed)
 
 Admins should only visit `/admin` occasionally. The inbox is the one place for
 everything waiting on a human, and §14.4 is the way to act on it from a phone.
@@ -1274,8 +1274,17 @@ Migration 19 adds it.
   provisional, as in §6.
 - Request ids carry through: `requests.pending_id` links to the §6 row, so the
   audit trail reads request, accept, approve.
-- `/admin` shows the inbox first. The feed page's existing "N pending" count
-  becomes "N waiting" and covers both kinds.
+- `/admin` shows the inbox first, as an **Inbox** panel. Agent requests come
+  first: lane, target, what it would hold against what it holds now, who asked,
+  the expiry date, and the reason in a quote marked as the agent's own words
+  (escaped, rule 9). Buttons: **Accept**, **Accept read only** (only when both
+  rights were asked) and **Decline**, posting to `/admin/requests/{id}/accept`,
+  `/accept-read` and `/decline`. Shared-lane approvals and new-lane requests
+  follow, as before. After deciding, a fixed notice says what happened (the
+  query string only picks which one).
+- The header's **Admin (N waiting)** count is what waits on *this* admin:
+  approvals and new-lane requests another admin asked for, plus agent requests
+  routed to them. It replaces the old count of every open change.
 - Audit actions: `request-create`, `request-accept`, `request-decline`,
   `request-withdraw`, `request-expire`.
 
@@ -1349,7 +1358,8 @@ The aim is to resolve an inbox item from a phone without a full admin login.
 
 1. Requests table, agent endpoints, admin accept and decline. **Built**
    (`tests/test_access_requests.py`).
-2. The inbox on `/admin`, with the "N waiting" count.
+2. The inbox on `/admin`, with the "N waiting" count. **Built**
+   (`tests/test_inbox_page.py`).
 3. `board_request` and `board_pending` tools and the `agents.md` recipe.
 4. One-tap links and device enrollment, once Q5 is decided.
 

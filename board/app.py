@@ -816,8 +816,8 @@ def create_app(db_path, secure_cookies=True):
     def index(request: Request, who=Depends(page_who), conn=get_db):
         lanes = [service.read_posts(conn, who, l["slug"], limit=5)
                  for l in service.visible_lanes(conn, who)]
-        pending_count = len(service.list_pending(conn, who))
-        return render(request, "index.html", who=who, lanes=lanes, pending_count=pending_count)
+        return render(request, "index.html", who=who, lanes=lanes,
+                      waiting_count=service.admin_inbox(conn, who)["waiting"])
 
     @app.get("/lanes/{slug}")
     def lane_page(slug: str, request: Request, who=Depends(page_who), conn=get_db):
@@ -874,6 +874,7 @@ def create_app(db_path, secure_cookies=True):
         lanes = service.list_admin_lanes(conn, who)
         pending = service.list_pending(conn, who)
         lane_requests = service.list_lane_requests(conn, who)
+        inbox = service.admin_inbox(conn, who)
         def count(name):  # a small whole number from the query string, else 0
             value = request.query_params.get(name, "")
             return int(value) if value.isascii() and value.isdigit() and len(value) < 4 else 0
@@ -883,7 +884,9 @@ def create_app(db_path, secure_cookies=True):
             if "saved" in request.query_params or "queued" in request.query_params else None
         return render(request, "admin.html", who=who, agents=agents, invites=invites,
                       lanes=lanes, pending=pending, lane_requests=lane_requests,
-                      notice=notice or lane_notice(request.query_params.get("lane_notice")),
+                      requests=inbox["requests"], waiting_count=inbox["waiting"],
+                      notice=notice or lane_notice(request.query_params.get("lane_notice"))
+                      or request_notice(request.query_params.get("request")),
                       view=build_admin_view(agents, invites, lanes, pending),
                       audit=service.list_audit(conn, who, limit=50))
 
@@ -1040,6 +1043,30 @@ def create_app(db_path, secure_cookies=True):
         return {"created": "Lane added.", "provisional": "Lane added. Another admin can ratify "
                 "or reject it once they log in.", "pending": "Lane requested. It is made once "
                 "another admin approves it."}.get(code)
+
+    def request_notice(code):
+        """Fixed words for the outcome of an agent's request: the query string only
+        picks one, it is never shown."""
+        return {"applied": "Accepted. The agent has it now.",
+                "provisional": "Accepted. It's in effect until another admin ratifies or "
+                               "rejects it once they log in.",
+                "pending": "Accepted. It waits for another admin to approve it.",
+                "declined": "Declined. Nothing changed."}.get(code)
+
+    @app.post("/admin/requests/{request_id}/{decision}")
+    def admin_decide_request(request_id: int, decision: str, who=Depends(page_who),
+                             conn=get_db):
+        """Accept, accept read only (narrowing), or decline an agent's request."""
+        if decision == "decline":
+            service.decline_access_request(conn, who, request_id)
+            outcome = "declined"
+        elif decision == "accept":
+            outcome = service.accept_access_request(conn, who, request_id)["grant"]
+        elif decision == "accept-read":
+            outcome = service.accept_access_request(conn, who, request_id, True, False)["grant"]
+        else:
+            raise BoardError(404, "not found")
+        return RedirectResponse(f"/admin?request={outcome}", status_code=303)
 
     @app.post("/admin/lanes")
     def admin_add_lane(slug: str = Form(""), name: str = Form(""), shared: bool = Form(False),
