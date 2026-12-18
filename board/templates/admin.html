@@ -60,6 +60,9 @@
   .admin .lc { font-size:13px; padding:4px 10px; border-radius:8px; background:var(--soft);
                border:1px solid var(--line); }
   .admin .lc .ro { color:var(--warn); }
+  .admin blockquote.reason { margin:8px 0 0; padding:8px 12px; border-left:3px solid var(--line);
+                  background:var(--soft); border-radius:0 8px 8px 0; overflow-wrap:anywhere;
+                  white-space:pre-wrap; }
   .admin .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:auto; }
   .admin .unusedbox { margin-top:20px; }
   .admin .matrix { border-collapse:collapse; min-width:1120px; }
@@ -132,10 +135,26 @@
 
 {% if notice %}<p class="banner" role="status">{{ notice }}</p>{% endif %}
 
-{% if pending or lane_requests %}
-<section class="panel attention" aria-label="Approvals">
-  <h3>Waiting on approval</h3>
+{% if requests or pending or lane_requests %}
+<section class="panel attention" aria-label="Inbox" id="inbox">
+  <h3>Inbox</h3>
+  <p class="meta">{% if waiting_count %}{{ waiting_count }} waiting on you{% else %}Nothing waiting on you{% endif %}.
+    Agents can ask; only you can say yes.</p>
   <ul class="plain">
+    {% for r in requests %}
+    <li class="pend request">
+      <div class="grow">{{ r.lane }} · {{ r.target }}<br>
+        <span class="meta">{{ r.target }} {{ (r.holds, r.wants)|rights_change }}
+        · asked by {{ r.from }}{% if r.from != r.target %} for its sibling{% endif %}
+        · expires {{ r.expires_at[:10] }}</span>
+        <blockquote class="reason"><span class="meta">The agent's reason, in its own words:</span><br>{{ r.reason }}</blockquote></div>
+      <div class="actions">
+        <form class="inline" method="post" action="/admin/requests/{{ r.id }}/accept"><button class="btn">Accept</button></form>
+        {% if r.can_read and r.can_post %}<form class="inline" method="post" action="/admin/requests/{{ r.id }}/accept-read"><button class="btn">Accept read only</button></form>{% endif %}
+        <form class="inline" method="post" action="/admin/requests/{{ r.id }}/decline"><button class="btn danger">Decline</button></form>
+      </div>
+    </li>
+    {% endfor %}
     {% for r in lane_requests %}
     <li class="pend">
       <div>New shared lane {{ r.slug }} · {{ r.name }}<br>

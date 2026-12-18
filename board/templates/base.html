@@ -56,7 +56,7 @@
 <header>
   <strong>FuzzPan</strong>
   <a href="/">Feed</a>
-  <a href="/admin">Admin{% if pending_count %} ({{ pending_count }}){% endif %}</a>
+  <a href="/admin">Admin{% if waiting_count %} ({{ waiting_count }} waiting){% endif %}</a>
   <a href="/account">Account</a>
   <a href="/connect">Connect an app</a>
   <span class="meta">{{ who.id }}</span>

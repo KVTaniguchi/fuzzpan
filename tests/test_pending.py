@@ -263,7 +263,7 @@ def test_the_audit_log_shows_a_change_was_superseded(board, agent):
 def test_the_admin_page_lists_no_superseded_change(board, agent):
     two_provisional(board)
     set_rights(board, "alice", NONE)
-    assert "Waiting on approval" not in board.admin("bob").get("/admin").text
+    assert 'id="inbox"' not in board.admin("bob").get("/admin").text
 
 
 # --- No right comes back or stays without a reason ---------------------------

@@ -2040,6 +2040,11 @@ def _inbox(conn, admin):
 def admin_inbox(conn, caller):
     _require_admin(caller)
     approvals, lanes, requests = _inbox(conn, caller.id)
+    for r in requests:  # worded on the page against what the target holds now
+        lane = _lane(conn, r["lane"])
+        held = _grant(conn, lane["id"], r["target"]) if lane else (False, False)
+        r["holds"] = held
+        r["wants"] = (held[0] or r["can_read"], held[1] or r["can_post"])
     return {"approvals": approvals, "lane_requests": lanes, "requests": requests,
             "waiting": len(approvals) + len(lanes) + len(requests)}
 
