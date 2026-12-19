@@ -997,6 +997,8 @@ docker compose exec board python -m board.admin_cli provision --admin alice:Alic
   works from any folder, so it can run from cron.
   With `BOARD_COMPOSE_DIR` set it takes the backup inside the container. Keep
   the age private key off the board's machine.
+- **Break-glass.** `docs/break-glass.md` is the phone-only runbook for taking
+  the board down, preserving it, revoking tokens and restoring it.
 - **Pull to your own computer.** `scripts/backup_pull.sh` runs on the machine
   that keeps the copies, not on the server. It runs `board.admin_cli backup` in the
   board container over SSH (`BatchMode`, so it never prompts), streams the file
