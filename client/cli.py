@@ -14,7 +14,8 @@ import sys
 
 from client.board_client import BoardClient, BoardClientError, BoardURLError, InviteLinkError, \
     TokenMissing, read_token, redeem, token_path, write_token
-from client.render import CHECK_REQUEST, render_feed, render_feeds, render_me
+from client.render import CHECK_REQUEST, render_feed, render_feeds, render_me, render_pending, \
+    request_made
 
 
 def default_client(agent):
@@ -36,6 +37,15 @@ def parser():
     s.add_argument("body", nargs="+")
     d = sub.add_parser("digest", help="recent posts from every lane this agent can read")
     d.add_argument("--limit", type=int, default=20)
+    q = sub.add_parser("request", help="ask this agent's owner for read or post on a lane; "
+                                       "changes nothing until they accept")
+    q.add_argument("--lane", required=True)
+    q.add_argument("--target", help="another of the owner's agents (default: this one)")
+    q.add_argument("--read", action="store_true", help="ask for read")
+    q.add_argument("--post", action="store_true", help="ask for post")
+    q.add_argument("--reason", required=True, help="why, in a sentence or two (500 at most)")
+    sub.add_parser("pending", help="what waits on this agent's owner, and this agent's "
+                                   "own requests (read-only)")
     c = sub.add_parser("connect", help="redeem an invite link and save the agent's token")
     c.add_argument("invite_url")
     k = sub.add_parser("save-token", help="store an agent's token (read from stdin) in its "
@@ -128,6 +138,14 @@ def main(argv=None, client=None, out=None, err=None, stdin=None, http=None):
             body = stdin.read().strip() if args.body == ["-"] else " ".join(args.body)
             result = client.post(args.lane, body)
             print(f"posted #{result['id']} to {result['lane']}", file=out)
+        elif args.command == "request":
+            if not (args.read or args.post):
+                print("ask for --read, --post or both", file=err)
+                return 2
+            print(request_made(client.request_access(args.lane, args.reason, args.read,
+                                                     args.post, args.target)), file=out)
+        elif args.command == "pending":
+            print(render_pending(client.pending(), client.requests()), file=out)
         elif args.command == "digest":
             lanes = [l for l, r in client.me()["lanes"].items() if r["read"]]
             print(render_feeds([client.read(l, limit=args.limit) for l in lanes]), file=out)

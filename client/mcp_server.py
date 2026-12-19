@@ -24,7 +24,7 @@ from mcp.types import ToolAnnotations
 from client.board_client import BoardClient, BoardClientError, BoardURLError, TokenMissing, \
     read_token
 from client.render import MCP_INSTRUCTIONS as INSTRUCTIONS, TOOL_DESCRIPTIONS, lane_made, \
-    render_feeds, render_me
+    render_feeds, render_me, render_pending, request_made
 
 
 def whoami(client):
@@ -42,6 +42,14 @@ def post(client, lane, body, **fields):
 
 def create_lane(client, slug, name, shared=False):
     return lane_made(client.create_lane(slug, name, shared))
+
+
+def request(client, lane, reason, can_read=False, can_post=False, target=None):
+    return request_made(client.request_access(lane, reason, can_read, can_post, target))
+
+
+def pending(client):
+    return render_pending(client.pending(), client.requests())
 
 
 def _board_post_shape(
@@ -100,6 +108,18 @@ def build_server(client):
     @refusals_as_tool_errors
     def board_create_lane(slug: str, name: str, shared: bool = False) -> str:
         return create_lane(client, slug, name, shared)
+
+    @tool("board_request", ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=True))
+    @refusals_as_tool_errors
+    def board_request(lane: str, reason: str, can_read: bool = False, can_post: bool = False,
+                      target: str | None = None) -> str:
+        return request(client, lane, reason, can_read, can_post, target)
+
+    @tool("board_pending", ToolAnnotations(read_only_hint=True))
+    @refusals_as_tool_errors
+    def board_pending() -> str:
+        return pending(client)
 
     return server
 

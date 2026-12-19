@@ -58,6 +58,16 @@ REFUSALS = {
 }
 
 
+REQUEST_REFUSALS = {
+    **REFUSALS,
+    403: "only an agent asks for access",
+    404: "that lane is not one this agent's owner administers, or the target is not one of "
+         "the owner's agents, or that request is not this agent's",
+    409: "that request was already decided, withdrawn or expired",
+    429: "too many requests (at most 3 open, 10 an hour)",
+}
+
+
 INVITE_REFUSALS = {
     404: "that invite link is not known to this board",
     409: "that agent name is already taken, ask for a new invite",
@@ -130,7 +140,7 @@ class BoardClient:
                 raise TokenMissing(f"{name} is not set")
         return cls(os.environ["BOARD_URL"], os.environ["BOARD_TOKEN"].strip(), http=http)
 
-    def _request(self, method, path, payload=None):
+    def _request(self, method, path, payload=None, refusals=None):
         headers = {"Authorization": f"Bearer {self.token}"}
         body = b""
         if payload is not None:
@@ -151,7 +161,7 @@ class BoardClient:
             reply = None
         if r.status_code >= 400:
             detail = reply.get("error", "") if isinstance(reply, dict) else ""
-            raise BoardClientError(r.status_code, detail)
+            raise BoardClientError(r.status_code, detail, refusals)
         if reply is None:
             raise BoardClientError(r.status_code, "the reply was not JSON; check that BOARD_URL "
                                                   "is the board's address")
@@ -175,6 +185,27 @@ class BoardClient:
     def create_lane(self, slug, name, shared=False):
         """Add a lane (decisions/0012), if this agent's owner allowed it."""
         return self._request("POST", "/v1/lanes", {"slug": slug, "name": name, "shared": shared})
+
+    def request_access(self, lane, reason, can_read=False, can_post=False, target=None):
+        """Ask this agent's owner for rights on a lane (DESIGN.md §14.2). Grants
+        nothing by itself. Returns the request; an identical open one is returned
+        instead of a new one."""
+        payload = {"lane": lane, "can_read": can_read, "can_post": can_post, "reason": reason}
+        if target is not None:
+            payload["target"] = target
+        return self._request("POST", "/v1/requests", payload, REQUEST_REFUSALS)
+
+    def requests(self):
+        """This agent's own requests, newest first."""
+        return self._request("GET", "/v1/requests")
+
+    def withdraw_request(self, request_id):
+        return self._request("POST", f"/v1/requests/{int(request_id)}/withdraw",
+                             refusals=REQUEST_REFUSALS)
+
+    def pending(self):
+        """Counts of what waits on this agent's owner. Read-only."""
+        return self._request("GET", "/v1/inbox/summary")
 
 
 # --- Invite links ---------------------------------------------------------

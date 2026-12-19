@@ -368,11 +368,12 @@ def test_connect_prints_its_own_request_not_the_reply_s(tmp_path, monkeypatch):
 
 # --- MCP server -----------------------------------------------------------
 
-def test_mcp_exposes_exactly_four_tools(engineering):
+def test_mcp_exposes_exactly_six_tools(engineering):
     claude, _ = engineering
     tools = asyncio.run(mcp_server.build_server(claude).list_tools())
-    assert sorted(t.name for t in tools) == ["board_create_lane", "board_post",
-                                             "board_read_lane", "board_whoami"]
+    assert sorted(t.name for t in tools) == ["board_create_lane", "board_pending",
+                                             "board_post", "board_read_lane",
+                                             "board_request", "board_whoami"]
 
 
 def test_stdio_create_lane_needs_the_owners_say(engineering):
