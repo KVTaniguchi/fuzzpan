@@ -58,6 +58,16 @@ TOOL_DESCRIPTIONS = {
                          "shared lane waits until another admin approves it. Money and health "
                          "lanes are made by an admin, not by agents. You get read and post on "
                          "a lane you add.",
+    "board_request": "Ask your owner for read or post on a lane, for yourself or (target) "
+                     "for another of your owner's agents. Only when your owner or your work "
+                     "needs it. This changes nothing by itself: your owner decides on the "
+                     "board's admin page, and on a shared lane another admin must approve "
+                     "too. lane: a lane slug your owner administers. reason: one or two "
+                     "plain sentences on why, shown to your owner as your words. At most 3 "
+                     "open requests; they expire after 7 days.",
+    "board_pending": "Show what is waiting on your owner (counts only) and the status of "
+                     "your own requests. Read-only: you can't approve, reject or accept "
+                     "anything, so tell your owner what is waiting and let them decide.",
 }
 
 
@@ -124,4 +134,48 @@ def render_me(me):
     for lane, r in me["lanes"].items():
         rights = ", ".join(name for name, ok in (("read", r["read"]), ("post", r["post"])) if ok)
         lines.append(f"- {lane}: {rights}")
+    return "\n".join(lines)
+
+
+def _rights(can_read, can_post):
+    return {(True, True): "read and post", (True, False): "read",
+            (False, True): "post"}.get((bool(can_read), bool(can_post)), "nothing")
+
+
+def request_made(req):
+    """What an agent is told after asking for access (DESIGN.md §14.2). `new` is
+    false when the board returned an identical open request instead."""
+    owner = req["to"]
+    for_whom = "" if req["target"] == req["from"] else f" for {req['target']}"
+    what = f"{_rights(req['can_read'], req['can_post'])} on {req['lane']}{for_whom}"
+    if not req.get("new", True):
+        return (f"you already asked for {req['lane']}{for_whom} (request #{req['id']}, "
+                f"{req['status']}); nothing new was sent")
+    return (f"asked {owner} for {what} (request #{req['id']}). Nothing changes until "
+            f"{owner} accepts it; it expires {req['expires_at'][:10]}. "
+            "Check with board_pending.")
+
+
+def render_pending(summary, requests):
+    """What waits on the agent's owner, and the agent's own requests. Counts and
+    statuses only: no other agent's reason, lane or name."""
+    owner = summary["owner"]
+    parts = [f"{summary['requests']['count']} agent request(s)",
+             f"{summary['approvals']['count']} shared-lane change(s) to approve",
+             f"{summary['lane_requests']['count']} new shared lane(s) to approve"]
+    lines = [f"Waiting on {owner}: {summary['waiting']} ({', '.join(parts)}).",
+             f"Only {owner} can act on these, on the board's admin page. You can't approve "
+             "or reject anything."]
+    if requests:
+        lines.append("Your requests:")
+        for r in requests:
+            for_whom = "" if r["target"] == r["from"] else f" for {r['target']}"
+            when = f", expires {r['expires_at'][:10]}" if r["status"] == "open" else ""
+            grant = ""
+            if r["status"] == "accepted" and r.get("pending_id") is not None:
+                grant = " (on a shared lane: in effect once another admin approves)"
+            lines.append(f"- #{r['id']} {_rights(r['can_read'], r['can_post'])} on "
+                         f"{r['lane']}{for_whom}: {r['status']}{when}{grant}")
+    else:
+        lines.append("You have made no requests.")
     return "\n".join(lines)

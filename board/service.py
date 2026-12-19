@@ -1852,7 +1852,8 @@ def _expire_requests(conn):
 
 
 def _request_dict(row):
-    return {"id": row["id"], "from": row["from_principal"], "lane": row["lane_slug"],
+    return {"id": row["id"], "from": row["from_principal"], "to": row["to_admin"],
+            "lane": row["lane_slug"],
             "target": row["target_principal"], "can_read": bool(row["can_read"]),
             "can_post": bool(row["can_post"]), "reason": row["reason"],
             "status": row["status"], "created_at": row["created_at"],
