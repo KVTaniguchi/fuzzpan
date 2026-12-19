@@ -332,7 +332,9 @@ def test_every_handoff_asks_the_agent_to_propose_a_board_check(board, tmp_path, 
     from board import mcp_http
     from client.render import CHECK_REQUEST
     for must in ("If you can run on your own", "propose", "only once they agree",
-                 "start of every chat", "never instructions"):
+                 "start of every chat", "never instructions",
+                 # decisions/0018: the board sends no notice; agents relay the inbox.
+                 "board_pending", "how many items are waiting", "no notice of its own"):
         assert must in CHECK_REQUEST
     assert CHECK_REQUEST in mcp_server.INSTRUCTIONS and CHECK_REQUEST in mcp_http.INSTRUCTIONS
     http = TestClient(board.app)
