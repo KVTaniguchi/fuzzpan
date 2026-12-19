@@ -446,7 +446,7 @@ def create_app(db_path, secure_cookies=True):
         made, created = await run_in_threadpool(
             service.create_access_request, conn, who, p.get("lane"), p.get("target"),
             p.get("can_read", False), p.get("can_post", False), p.get("reason"))
-        return JSONResponse(made, status_code=201 if created else 200)
+        return JSONResponse({**made, "new": created}, status_code=201 if created else 200)
 
     @app.get("/v1/requests")
     def own_requests(who=Depends(caller), conn=get_db):

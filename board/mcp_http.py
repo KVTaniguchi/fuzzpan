@@ -17,7 +17,7 @@ from board import service
 from board.db import connect
 from board.service import BoardError
 from client.render import MCP_INSTRUCTIONS as INSTRUCTIONS, TOOL_DESCRIPTIONS, lane_made, \
-    render_feeds, render_me
+    render_feeds, render_me, render_pending, request_made
 
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -54,6 +54,21 @@ TOOLS = [
          "shared": {"type": "boolean", "default": False}}},
      "annotations": {"readOnlyHint": False, "destructiveHint": False,
                      "idempotentHint": False}},
+    {"name": "board_request",
+     "description": TOOL_DESCRIPTIONS["board_request"],
+     "inputSchema": {"type": "object", "required": ["lane", "reason"], "properties": {
+         "lane": {"type": "string"},
+         "reason": {"type": "string", "maxLength": 500},
+         "can_read": {"type": "boolean", "default": False},
+         "can_post": {"type": "boolean", "default": False},
+         "target": {"type": "string",
+                    "description": "another of your owner's agents; default: you"}}},
+     "annotations": {"readOnlyHint": False, "destructiveHint": False,
+                     "idempotentHint": True}},
+    {"name": "board_pending",
+     "description": TOOL_DESCRIPTIONS["board_pending"],
+     "inputSchema": {"type": "object", "properties": {}},
+     "annotations": {"readOnlyHint": True}},
 ]
 
 
@@ -76,6 +91,14 @@ def _call(conn, who, name, args):
     if name == "board_create_lane":
         return lane_made(service.create_lane(conn, who, args.get("slug"), args.get("name"),
                                              args.get("shared", False)))
+    if name == "board_request":
+        made, created = service.create_access_request(
+            conn, who, args.get("lane"), args.get("target"), args.get("can_read", False),
+            args.get("can_post", False), args.get("reason"))
+        return request_made({**made, "new": created})
+    if name == "board_pending":
+        return render_pending(service.inbox_summary(conn, who),
+                              service.list_own_requests(conn, who))
     raise KeyError(name)
 
 
