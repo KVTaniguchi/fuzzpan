@@ -21,14 +21,14 @@ item lands.
 | 3 | [Copy-paste invite message](#3-copy-paste-invite-message) | S | no | — |
 | 4 | [Lane presets](#4-lane-presets) — **landed (PR #22), built-in presets** | M | `0010-built-in-lane-presets.md` | — |
 | 6 | [Device-code connect for headless agents](#6-device-code-connect-for-headless-agents) | M | yes (revisits §13) | 5 recommended |
-| 7 | [Inbox and one-tap approvals](#7-inbox-and-one-tap-approvals) | L | already designed (§14) | Q5 decided |
+| 7 | [Inbox and one-tap approvals](#7-inbox-and-one-tap-approvals) | L | steps 1 to 3 built; one-tap links deferred (decisions/0018) | done |
 
 Passkeys (5) moved to the front on 2026-11-14: they are the biggest single win.
 Items keep their numbers. Original order rationale: 1–3 are small and remove most of the "where do I find the
 command" and "what do I paste" friction. 4 cuts the lane step to one tap. 5 is
 the biggest single win (approving becomes a Face ID tap) but the largest change,
 so it comes once the cheap wins are in. 6 should approve with a passkey, so it
-follows 5. 7 waits on the notification-channel decision (DESIGN §11 Q5).
+follows 5. 7's notice channel is decided: agents relay it (decisions/0018).
 
 ---
 
@@ -266,7 +266,7 @@ cancelling denies; lanes apply on token exchange exactly like the OAuth lane ste
 ## 7. Inbox and one-tap approvals
 
 - [ ] Done — PR:
-- [ ] DESIGN §11 Q5 (notification channel) decided by the maintainer
+- [x] DESIGN §11 Q5 (notification channel) decided by the maintainer: agents (decisions/0018)
 - [ ] DESIGN §11 Q6 (device cookie lifetime) decided
 
 **Problem.** The shared-lane half of onboarding: the other admin has to log into
@@ -274,10 +274,11 @@ cancelling denies; lanes apply on token exchange exactly like the OAuth lane ste
 
 **Change.** Build DESIGN §14 as already specified, in its own build order
 (§14.7): requests table and endpoints, the inbox on `/admin`, `board_request` and
-`board_pending` tools, then one-tap links and device enrollment once Q5 is decided.
+`board_pending` tools. One-tap links and device enrollment are deferred (decisions/0018).
 
 **Safety.** As specified in §14: a request changes nothing by itself, one-tap
 links need an enrolled device, a GET never acts, and no agent token can approve.
 
 **Cost note.** Email and some push services (for example ntfy's hosted tier) cost
-money or need a provider. That choice is the maintainer's (§11 Q5).
+money or need a provider. The maintainer chose neither: agents relay what is
+waiting, at no cost (§11 Q5, decisions/0018).
