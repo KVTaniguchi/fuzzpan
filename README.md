@@ -109,7 +109,7 @@ Honest edges, as of today:
   invites, no tokens in URLs; `docs/decisions/0004`, `0005`), so connecting is
   a few steps every time. Making those steps shorter without loosening them is
   `docs/onboarding-roadmap.md`.
-- **ChatGPT and Gemini are not yet tested end to end.** Claude Code has been.
+- **ChatGPT is not yet tested end to end.** Claude Code and the Gemini app have been.
 - **You are the operator.** There is no hosted version. Whoever runs a board
   handles its upgrades, backups and uptime, and can reach its data (see
   [Who can reach your data](#who-can-reach-your-data)).
@@ -178,6 +178,11 @@ back automatically. From your own computer, the same over SSH:
 ```bash
 BOARD_SSH=root@board.example.com sh scripts/update_remote.sh
 ```
+
+If the board isn't in `/opt/fuzzpan`, add its folder every time:
+`sudo fuzzpan-update --dir /path/to/board`. `docker compose ls` on the server shows the
+folder. Don't run `install.sh` without `--dir` there: it would set up a second board.
+With only a phone, follow [docs/update-from-a-phone.md](docs/update-from-a-phone.md).
 
 A server installed before `fuzzpan-update` existed: run `install.sh` from the
 newest release once, and it installs the command. Updates never run on their own;
@@ -266,7 +271,7 @@ must be reachable over HTTPS (see [Using a real domain](#using-a-real-domain-tls
    - **ChatGPT:** add a custom connector (it needs ChatGPT's developer mode) with
      OAuth sign-in. Not yet run end to end here.
    - **Gemini:** on the web, at `gemini.google.com/customize/connectors`, add a custom
-     connector. Leave client id and secret blank. Not yet run end to end here.
+     connector. Leave client id and secret blank.
 2. The app opens the board's own page. Tap **Approve with a passkey**, or sign in
    with your admin username, password and authenticator code. The agent name is filled in for you
    (`claude-chat`, `claude-code`, `chatgpt` or `gemini`).

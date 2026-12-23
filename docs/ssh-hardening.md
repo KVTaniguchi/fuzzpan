@@ -4,6 +4,9 @@ Goal: run `fuzzpan-update` from a phone SSH app, with a key that never leaves
 the phone, an account that can do almost nothing else, and SSH reachable only
 over Tailscale.
 
+This is the hardening. For just running an update from a phone, see
+`docs/update-from-a-phone.md`.
+
 The end state:
 
 - **Key:** made inside the phone's secure hardware, unlocked with Face ID, never
@@ -64,6 +67,12 @@ deploy ALL=(root) /usr/local/bin/fuzzpan-update "", /usr/local/bin/fuzzpan-updat
 `""` means "no arguments". `--ref` and `--force` are left out on purpose, so a
 stolen phone can't roll the board back to an old release. If you ever need
 them, use the Recovery Console.
+
+If the board isn't in `/opt/fuzzpan`, the rule must name its folder, since only these exact
+arguments are allowed: replace `""` with `--dir /path/to/board`, and write the other two as
+`--dir /path/to/board --yes` and `--dir /path/to/board --check`. Then type them in that order.
+That folder must belong to root, not `deploy`: the update runs its files as root, so
+whoever can edit them has full root.
 
 Check it:
 
