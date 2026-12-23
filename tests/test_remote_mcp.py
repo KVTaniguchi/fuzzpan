@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import html
 import re
 import secrets
 from urllib.parse import parse_qs, urlsplit
@@ -480,6 +481,58 @@ def test_a_suggested_name_taken_by_another_admin_becomes_your_own(board):
     assert approve(board, "alice", challenge, agent="bobs-thing").status_code in (200, 303)
     board.register("bob", "bobs-bot")
     assert approve(board, "alice", challenge, agent="bobs-bot").status_code == 409
+
+
+GEMINI_ID = "user_bound_custom-mcp-abc123def456ghi789jkl012"
+GEMINI = f"https://oauth-redirect.googleusercontent.com/r/{GEMINI_ID}"
+
+
+def test_gemini_callbacks_are_allowed_and_nothing_near_them(board):
+    six = [f"https://oauth-redirect{kind}.googleusercontent.com/{path}/{GEMINI_ID}"
+           for kind in ("", "-sandbox", "-test") for path in "ra"]
+    assert all(redirect_allowed(u) for u in six)
+    host = "https://oauth-redirect.googleusercontent.com"
+    for bad in (f"{host}/r/some-other-google-project", f"{host}/r/user_bound_custom-mcp-",
+                f"{host}/x/{GEMINI_ID}", f"{GEMINI}/more", f"{GEMINI}?next=x", f"{GEMINI}#x",
+                f"{GEMINI}\n", GEMINI.replace("https", "http"),
+                f"https://evil.googleusercontent.com/r/{GEMINI_ID}",
+                f"https://oauth-redirect.googleusercontent.com.evil.example/r/{GEMINI_ID}",
+                f"https://oauth-redirectxgoogleusercontent.com/r/{GEMINI_ID}"):
+        assert not redirect_allowed(bad), bad
+    c = board.anon()
+    assert c.post("/oauth/register", json={"redirect_uris": six}).status_code == 201
+    assert default_agent(GEMINI) == "gemini"
+
+
+def gemini_return(r):
+    """The address the return page sends the browser to, from its refresh and its link."""
+    assert r.status_code == 200 and "location" not in r.headers
+    refresh = re.search(r'http-equiv="refresh" content="0;url=([^"]+)"', r.text).group(1)
+    assert f'<a href="{refresh}">' in r.text
+    url = html.unescape(refresh)
+    assert url.startswith(GEMINI + "?")
+    return parse_qs(urlsplit(url).query)
+
+
+def test_gemini_end_to_end_returns_by_page_not_redirect(board):
+    verifier, challenge = pkce()
+    r = approve(board, "alice", challenge, agent="gemini", redirect=GEMINI,
+                lanes={"engineering": (True, False)}, state='s"><b>&t')
+    q = gemini_return(r)
+    assert q["state"] == ['s"><b>&t'] and q["iss"]
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["referrer-policy"] == "same-origin"
+    csp = r.headers["content-security-policy"]
+    assert "form-action 'self' https://oauth-redirect.googleusercontent.com;" in csp
+    token = spend(board, q["code"][0], verifier, redirect=GEMINI).json()["access_token"]
+    assert lanes_of(board, token).startswith("Agent gemini")
+
+
+def test_gemini_cancel_also_returns_by_page(board):
+    _, challenge = pkce()
+    ticket = ticket_of(sign_in_step(board, "alice", challenge, "gemini", GEMINI))
+    q = gemini_return(choose_lanes(board, ticket, {}, deny="1"))
+    assert q["error"] == ["access_denied"] and "code" not in q
 
 
 def test_the_callback_names_the_issuer(board):

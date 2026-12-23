@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Returning to Gemini · FuzzPan{% endblock %}
+{# Not a redirect, on purpose: see back_to_client in board/oauth.py. #}
+{% block head %}<meta http-equiv="refresh" content="0;url={{ url }}">{% endblock %}
+{% block main %}
+<div class="card" style="max-width:420px;margin:48px auto">
+  <h2>Returning to Gemini</h2>
+  <p>If nothing happens, <a href="{{ url }}">continue to Gemini</a>.</p>
+</div>
+{% endblock %}

@@ -46,6 +46,12 @@ FIXED_REDIRECTS = {"https://claude.ai/api/mcp/auth_callback",
                    "https://chatgpt.com/connector_platform_oauth_redirect"}
 # ChatGPT may instead use a per-connector callback; only that exact shape is allowed.
 CHATGPT_CALLBACK = re.compile(r"https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,100}")
+# Gemini's custom apps come back through a Google relay shared by many Google products,
+# so only the paths it makes for custom MCP apps are allowed (decisions/0019). Gemini may
+# register all six (three hosts, /r/ and /a/) at once, and one refusal fails them all.
+GEMINI_CALLBACK = re.compile(
+    r"https://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com"
+    r"/[ra]/user_bound_custom-mcp-[A-Za-z0-9_-]{1,200}")
 # The agent name the page suggests, by the callback's origin. The admin can change it.
 DEFAULT_AGENTS = {"https://claude.ai": "claude-chat", "https://claude.com": "claude-chat",
                   "https://chatgpt.com": "chatgpt"}
@@ -56,7 +62,8 @@ def redirect_allowed(uri):
     if not isinstance(uri, str) or len(uri) > 500:
         return False
     extra = {u.strip() for u in os.environ.get("BOARD_OAUTH_REDIRECTS", "").split(",")}
-    if uri in FIXED_REDIRECTS or uri in extra or CHATGPT_CALLBACK.fullmatch(uri):
+    if uri in FIXED_REDIRECTS or uri in extra or CHATGPT_CALLBACK.fullmatch(uri) \
+            or GEMINI_CALLBACK.fullmatch(uri):
         return True
     try:
         url = urlsplit(uri)
@@ -74,8 +81,10 @@ def redirect_allowed(uri):
 
 def default_agent(redirect_uri):
     """The agent name to suggest for a client, from where it wants the code sent:
-    `claude-chat` for Claude, `chatgpt` for ChatGPT, `claude-code` for a loopback
-    address (a CLI on the admin's machine)."""
+    `claude-chat` for Claude, `chatgpt` for ChatGPT, `gemini` for Gemini,
+    `claude-code` for a loopback address (a CLI on the admin's machine)."""
+    if GEMINI_CALLBACK.fullmatch(redirect_uri):
+        return "gemini"
     url = urlsplit(redirect_uri)
     if url.scheme == "http" and url.hostname in LOOPBACK:
         return "claude-code"
@@ -197,14 +206,20 @@ def install(app, public_base, render, throttle, client_key, sentence):
                        params["redirect_uri"])
 
     def back_to_client(request, params, query):
-        """303 to the client's callback with `query`, the client's state, and our issuer
-        (RFC 9207), so the client can tell which server answered."""
+        """Send the browser to the client's callback with `query`, the client's state, and
+        our issuer (RFC 9207), so the client can tell which server answered. A 303, except
+        for Gemini: its relay redirects again, to an address Google doesn't publish, and
+        browsers hold every hop after a form post to the form's CSP `form-action`. A page
+        that moves on by itself is not a form post, so the CSP can stay narrow."""
         query = {**query, "iss": public_base(request)}
         if params["state"]:
             query["state"] = params["state"]
         sep = "&" if urlsplit(params["redirect_uri"]).query else "?"
-        return RedirectResponse(params["redirect_uri"] + sep + urlencode(query),
-                                status_code=303)
+        url = params["redirect_uri"] + sep + urlencode(query)
+        if GEMINI_CALLBACK.fullmatch(params["redirect_uri"]):
+            return secured(render(request, "oauth_return.html", url=url),
+                           params["redirect_uri"])
+        return RedirectResponse(url, status_code=303)
 
     def make_code(conn, owner, agent, params, lanes):
         code = "oc_" + secrets.token_urlsafe(32)
