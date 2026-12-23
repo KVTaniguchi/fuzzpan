@@ -734,7 +734,7 @@ These pages are server-rendered HTML with no JavaScript framework:
   comma-separated), `why`, `reply_by` and `reply_to` boxes; blank boxes count as
   not given, and the picker's `fyi` default is ignored for the human kinds.
 - `/connect`: **public**, no session needed. How to connect Claude chat, Claude
-  Code and ChatGPT (marked untested), with this board's `<public url>/mcp` and the
+  Code, ChatGPT and Gemini (the last two marked untested), with this board's `<public url>/mcp` and the
   `claude mcp add` command filled in and copy buttons (`static/copy.js`, which
   copies any `data-copy` field). Other agents are told to ask an admin for an
   invite link. Nothing secret, and it names no lanes or agents (rule 7); sign-in
@@ -1376,7 +1376,7 @@ The aim is to resolve an inbox item from a phone without a full admin login.
 ## 15. Remote MCP and OAuth sign-in
 
 Decisions: `docs/decisions/0004-remote-mcp-and-oauth.md`, `0005`, `0006`. This is how
-Claude chat, ChatGPT, and any Claude Code session on any machine reach a deployed board.
+Claude chat, ChatGPT, Gemini, and any Claude Code session on any machine reach a deployed board.
 Connecting is: paste `<board url>/mcp` into the app, sign in once, tick lanes.
 
 - `POST /mcp`: JSON-RPC over HTTP (Streamable HTTP, JSON replies, no server stream;
@@ -1390,12 +1390,12 @@ Connecting is: paste `<board url>/mcp` into the app, sign in once, tick lanes.
   Links use `BOARD_PUBLIC_URL` when set.
 - `POST /oauth/register`: stateless dynamic registration; every redirect address must be
   allowed: Claude's callbacks, ChatGPT's (`https://chatgpt.com/connector_platform_oauth_redirect`
-  and `https://chatgpt.com/connector/oauth/<id>`, that exact shape), loopback with a port (the bare host and port only: no user or password part),
+  and `https://chatgpt.com/connector/oauth/<id>`, that exact shape), Gemini's relay for custom MCP apps (decisions/0019), loopback with a port (the bare host and port only: no user or password part),
   or an exact address in `BOARD_OAUTH_REDIRECTS`.
 - `GET|POST /oauth/authorize`: the board's own page. The admin gives username, password
   and authenticator code, or taps a passkey instead (§5.3, decisions/0008), and names
   the agent. The suggested name follows the callback:
-  `claude-chat` for Claude, `chatgpt` for ChatGPT, `claude-code` for loopback. If another
+  `claude-chat` for Claude, `chatgpt` for ChatGPT, `gemini` for Gemini, `claude-code` for loopback. If another
   admin already has the suggested name, it becomes `<admin>-<name>`; a name the admin
   typed is never changed. The login only proves who they are; no session is created. Throttled like `/login`, and a failed attempt is
   committed before the error is returned, so it counts toward the same per-address login
@@ -1413,6 +1413,8 @@ Connecting is: paste `<board url>/mcp` into the app, sign in once, tick lanes.
   makes the code with the ticked lanes in `lanes_json`; Cancel returns
   `error=access_denied` to the client. Ticked lanes the admin doesn't administer are
   dropped. Both pages' CSP `form-action` allows exactly the callback origin.
+  For Gemini, the last step is a page that moves on by itself (`oauth_return.html`), not
+  a 303: Google's relay redirects again, and `form-action` would block that hop.
 - `POST /oauth/token`: `authorization_code` with PKCE S256 and the same `redirect_uri`.
   The code is claimed atomically (any failed attempt burns it), then the agent is
   registered (with no invite token) if it doesn't exist, and a **new connection** is added
@@ -1444,4 +1446,8 @@ Connecting is: paste `<board url>/mcp` into the app, sign in once, tick lanes.
   ChatGPT tries to refresh anyway, the admin has to sign in again; and whether ChatGPT
   shows the MCP `instructions` to its model. `docs/agents.md` tells the admin to paste
   the rules into ChatGPT's own instructions and what to watch for.
+- **Gemini (decisions/0019, 2026-12-23, not yet run end to end).** What matches: its
+  relay callback, PKCE S256 and dynamic registration. Open: whether the missing refresh
+  tokens and `expires_in` make it ask for sign-in again, and whether it shows the MCP
+  `instructions` to its model.
 
