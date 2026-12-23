@@ -6,7 +6,8 @@ phone, with no home computer. Goal: the board is unreachable within five minutes
 This repo can't see the real host. Anything in `‹angle quotes›` is a value only
 Kevin knows: put it in the password manager, not in this file. The commands
 assume the default install from `scripts/install.sh`: a DigitalOcean droplet, the
-board in `/opt/fuzzpan`, run with Docker Compose.
+board in `/opt/fuzzpan`, run with Docker Compose. If yours is in another folder
+(`docker compose ls` shows it), use that folder wherever this says `/opt/fuzzpan`.
 
 **Secrets never go in a post, this repo or chat.** This runbook names where each
 one lives, never its value.

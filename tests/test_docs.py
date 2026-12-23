@@ -99,6 +99,14 @@ def test_the_chatgpt_docs_name_the_open_questions_and_keep_the_rules():
     assert "refresh_token" not in (ROOT / "board/oauth.py").read_text()
 
 
+def test_the_phone_update_guide_uses_options_the_updater_has():
+    guide = (ROOT / "docs/update-from-a-phone.md").read_text()
+    script = (ROOT / "scripts/update.sh").read_text()
+    for flag in ("--check", "--yes", "--dir"):
+        assert flag in guide and f"{flag})" in script, flag
+    assert "docs/update-from-a-phone.md" in README and "--dir /path/to/board" in README
+
+
 def test_design_lists_the_manual_browser_check():
     seven = section(7)
     assert "Manual browser check" in seven

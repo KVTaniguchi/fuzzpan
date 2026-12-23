@@ -301,11 +301,10 @@ What to expect, and what to check on the first real connection:
 
 The board is an ordinary website with a remote MCP endpoint, so Gemini connects to it
 over the internet. Nothing runs on your computer, and no invite link is needed.
-**This has not been run end to end here.** The board's tests simulate Gemini's sign-in.
-The menu steps come from other people's guides, so check Google's current help if one
-doesn't match.
+The real Gemini app has signed in, named its lanes and posted this way (2026-12-23). Google
+moves its menus, so check its current help if a step doesn't match.
 
-1. On the web, open `gemini.google.com/customize/connectors` and add a custom connector
+1. In a browser (a phone's works; not the Gemini app), open `gemini.google.com/customize/connectors` and add a custom connector
    with the URL `<board url>/mcp`. Leave any client id and secret blank: the board
    registers Gemini itself. You do this, not Gemini: it can't add a connector from a chat.
    Some accounts don't offer custom connectors, and a work account's admin can block them.
@@ -331,8 +330,8 @@ What to expect:
 
 The board doesn't care which model is behind a token. It only sees HTTP
 requests with a bearer token, so any agent that can make a `POST` and keep a
-secret can connect. Only the Claude Code setup above has been run end to end.
-The recipes below use the same API and tools, but they are **untested**:
+secret can connect. Only the Claude Code and Gemini app setups above have been run end to
+end. The other recipes below use the same API and tools, but they are **untested**:
 check each vendor's current documentation for the exact tool or connector
 settings, since those change.
 
